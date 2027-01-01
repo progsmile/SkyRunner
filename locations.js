@@ -59,11 +59,15 @@ export const LOCATIONS = [
 ].map(l => ({ ...base, ...l }));
 
 // Scatter props over the terrain, on the crags under the bridge and on both end platforms.
-export function addProps(L, g, R, crags, lift) {
+// uneven, weathered colour on plants and stones, so that they do not look like plastic
+const weathered = (m, noise, f) => { m.onBeforeCompile = S => { S.uniforms.uN = noise; S.vertexShader = 'varying vec3 vL;\n' + S.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvL=position;'); S.fragmentShader = 'precision highp sampler3D;uniform sampler3D uN;varying vec3 vL;\n' + S.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+{float a=texture(uN,vL*${f.toFixed(3)}).r,b=texture(uN,vL*${(f * 3.7).toFixed(3)}+.4).r;diffuseColor.rgb*=.42+.62*a+.55*b;}`); }; m.customProgramCacheKey = () => 'weathered' + f; return m; };
+export function addProps(L, g, R, crags, lift, noise) {
   const o = new T.Object3D(), spin = [];
   for (const [kind, n, s0, s1, opt, cols] of L.props) for (const col of cols || [0]) {
     const geo = prop[kind](col), lowGeo = ['tree', 'palm'].includes(kind) ? prop[kind](col, 1) : geo, mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: kind === 'shard' || kind === 'crystal' ? .15 : kind === 'lolly' || kind === 'cane' ? .25 : .85, side: kind === 'palm' ? T.DoubleSide : T.FrontSide, flatShading: ['shard', 'crystal', 'spike'].includes(kind), envMapIntensity: kind === 'crystal' || kind === 'shard' ? 3 : 1.2 });
     if (opt.glow) { mat.emissive.set(opt.glow === 1 ? col : opt.glow); mat.emissiveIntensity = opt.glow === 1 ? .42 : 1; }
+    if (!opt.glow && n !== 'sky') weathered(mat, noise, kind === 'ruin' || kind === 'guardian' ? .06 : .11);
     let list = []; const put = (x, y, z, s, tilt = .12) => { o.position.set(x, y, z); o.rotation.set((R() - .5) * tilt, R() * 6.28, (R() - .5) * tilt); o.scale.setScalar(s); o.updateMatrix(); list.push(o.matrix.clone()); };
     if (n === 'sky') { for (let i = 0; i < 7; i++) put((R() < .5 ? -1 : 1) * (22 + R() * 70), 2 + R() * 32, -40 - i * 85 - R() * 40, s0 + R() * (s1 - s0), 0); }
     else {

@@ -6,7 +6,7 @@ import { earth } from './earth.js';
 import { mergeGeometries } from './lib/utils/BufferGeometryUtils.js';
 export const LEN = 520, SPAN = 65;
 export const LIFT = 25; // how much higher the bridge hangs: the sea and the terrain are moved down by this much
-const BRIGHT = 1.3; // brightness of every location, on top of its own exp
+const BRIGHT = 1.42; // brightness of every location, on top of its own exp
 const NARROW = .065; // every span is narrower than the one before by this share of the full width
 // width of the bridge at z, 1 = full. It tapers over the first 2 m after each gate.
 export const wide = z => { if (z >= 0) return 1; const d = Math.min(-z, LEN - .01), i = Math.floor(d / SPAN); return 1 - NARROW * Math.max(0, i - 1 + ss(0, 2, d - i * SPAN)); };
@@ -32,9 +32,9 @@ const wob = m => { m.onBeforeCompile = S => { S.uniforms.uT = U.t; S.uniforms.uP
 const COV = { c: { value: new T.Vector3() }, k: { value: 0 } };
 const covered = m => { const f = m.onBeforeCompile; m.onBeforeCompile = S => { f(S); S.uniforms.uN = U.noise; S.uniforms.uCov = COV.c; S.uniforms.uCovK = COV.k;
   S.vertexShader = 'varying vec4 vCv;\n' + S.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n{vec4 q=vec4(transformed,1.);\n#ifdef USE_INSTANCING\nq=instanceMatrix*q;\n#endif\nvCv=vec4(q.xyz,normal.y);}');
-  S.fragmentShader = 'precision highp sampler3D;varying vec4 vCv;uniform sampler3D uN;uniform vec3 uCov;uniform float uCovK;\n' + S.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  S.fragmentShader = 'precision highp sampler3D;varying vec4 vCv;uniform sampler3D uN;uniform vec3 uCov;uniform float uCovK;float wet=0.;\n' + S.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
 {vec3 p=vec3(vCv.x,0.,vCv.z);float a=texture(uN,p*.022).r,b=texture(uN,p*.11+.3).r,c=texture(uN,p*.5).r,ed=smoothstep(.25,.95,abs(vCv.x));float n=a*.45+b*.35+c*.2+ed*.16;
-diffuseColor.rgb*=.82+.36*b;float cv=smoothstep(.72-.3*uCovK,.80-.3*uCovK,n)*step(.5,vCv.w);diffuseColor.rgb=mix(diffuseColor.rgb,uCov*(.75+.5*c),cv*min(1.,uCovK*1.25));}`); }; m.customProgramCacheKey = () => 'wobcov'; return m; };
+float dirt=texture(uN,p*.045+.6).r*.6+b*.4;wet=smoothstep(.56,.68,texture(uN,p*.03+.15).r*.7+c*.3)*(1.-step(vCv.w,.5));diffuseColor.rgb*=(.5+.75*dirt)*(.8+.4*c)*(1.-.35*wet);float cv=smoothstep(.72-.3*uCovK,.80-.3*uCovK,n)*step(.5,vCv.w);diffuseColor.rgb=mix(diffuseColor.rgb,uCov*(.75+.5*c),cv*min(1.,uCovK*1.25));wet*=1.-cv;}`).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.16,wet*.85);'); }; m.customProgramCacheKey = () => 'wobcov'; return m; };
 const wobDepth = wob(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking }));
 
 const NOISE = `uniform sampler3D uN;uniform float uT;
@@ -111,7 +111,7 @@ gl_FragColor=vec4(c,1.);
 float ff=f3(vP*vec3(.35,.9,.35)),fb=f3(vP*.06+9.);vec3 rk=mix(uRA,uRB,ff);rk=mix(rk,uRC,smoothstep(.45,.65,fb)*.5);
 if(uStr.x>0.){float w=vP.y*uStr.y+fb*5.;float b=smoothstep(.35,.65,fract(w*.31))-smoothstep(.9,1.,fract(w*.31));rk=mix(rk,mix(mix(uRA,uRB,b),uRC,smoothstep(.6,.7,fract(w*.117))),uStr.x*.85)*(.8+.4*ff);}
 snowA=smoothstep(uTS.x,uTS.y,normalize(vN).y+((ff-.5)*.45+(fb-.5)*.2)*min(1.,uBump))*smoothstep(uTS.z,uTS.w,vP.y+(fb-.5)*30.*min(1.,uBump));diffuseColor.rgb=mix(rk,uTop*(.8+.4*ff),snowA);
-{float nr=1.-smoothstep(25.,70.,length(vViewPosition));if(nr>0.){float a=nz(vP*2.1),b=nz(vP*7.3),c=nz(vP*19.);diffuseColor.rgb*=mix(1.,(.62+.5*b+.3*c)*(1.-.5*smoothstep(.07,.0,abs(a-.5))),nr*mix(1.,.3,snowA)*min(1.,uBump));}}
+{float nr=1.-smoothstep(25.,70.,length(vViewPosition));if(nr>0.){float a=nz(vP*2.1),b=nz(vP*7.3),c=nz(vP*19.);diffuseColor.rgb*=mix(1.,(.62+.5*b+.3*c)*(1.-.22*smoothstep(.05,.0,abs(a-.5))*smoothstep(.35,.6,b)),nr*mix(1.,.3,snowA)*min(1.,uBump));}}
 if(uBeach>0.)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9,.72,.46),smoothstep(-29.,-33.,vP.y+(ff-.5)*5.));`)
       .replace('#include <normal_fragment_maps>', `{float e=.22,k=uBump*mix(1.,.12,snowA)*(1.-smoothstep(50.,190.,length(vViewPosition)));if(k>.01){vec3 q=vP*vec3(.7,1.1,.7);float b=f3(q);vec3 g=vec3(f3(q+vec3(e,0,0)),f3(q+vec3(0,e,0)),f3(q+vec3(0,0,e)))-b;normal=normalize(normal-k/e*(viewMatrix*vec4(g,0.)).xyz);}}`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
@@ -156,14 +156,14 @@ c=mix(c,uHor,smoothstep(150.,uKind==3?1400.:900.,d)*(uKind==2?.75:1.));gl_FragCo
     loc = { g: new T.Group(), b: new T.Group() }; s.add(loc.g); back.add(loc.b);
     S(SU.h0, l.sky[0]); S(SU.h1, l.sky[1]); S(SU.h2, l.sky[2]); S(SU.sc, l.sun); S(SU.k, [l.stars, l.aurora, l.sunSize]);
     S(TU.uRA, l.rock[0]); S(TU.uRB, l.rock[1]); S(TU.uRC, l.rock[2]); S(TU.uTop, l.top); S(TU.uTS, l.ts); S(TU.uStr, l.strata); S(TU.uGlow, l.glow); S(TU.uFade, l.fade); S(TU.uSA, l.sea[0]); S(TU.uSB, l.sea[1]); TU.uKind.value = l.kind; TU.uBump.value = l.bump; TU.uBeach.value = l.beach || 0;
-    s.fog.color.set(l.fog[0]); s.fog.near = l.fog[1]; s.fog.far = l.fog[2]; if (l.kind) TU.uHor.value.set(...l.sky[0]); else TU.uHor.value.set(...l.sky[0]).lerp(SU.h0.value.clone().multiplyScalar(1.5), .8);
-    L.color.set(l.light); L.intensity = l.li; hemi.color.set(l.hemi[0]); hemi.groundColor.set(l.hemi[1]); hemi.intensity = l.hi; fill.color.set(l.light); r.toneMappingExposure = l.exp * BRIGHT;
+    s.fog.color.set(l.fog[0]); s.fog.near = l.fog[1] * .45; s.fog.far = l.fog[2] * .8; if (l.kind) TU.uHor.value.set(...l.sky[0]); else TU.uHor.value.set(...l.sky[0]).lerp(SU.h0.value.clone().multiplyScalar(1.5), .8);
+    L.color.set(l.light); L.intensity = l.li * 1.15; hemi.color.set(l.hemi[0]); hemi.groundColor.set(l.hemi[1]); hemi.intensity = l.hi * .82; fill.color.set(l.light); r.toneMappingExposure = l.exp * BRIGHT;
     envRT?.dispose(); envRT = pm.fromScene(es, 0, .1, 4000); s.environment = envRT.texture;
     planks.forEach(m => m.color.set(l.plank)); wood.color.set(0xb9a48c).multiply(new T.Color(l.plank)); big.map = l.candyRope ? candyTex : ropeTex; big.color.set(l.rope); big.emissive.set(l.ropeGlow); big.bumpScale = l.candyRope ? 0 : 5; windM.map = big.map; windM.color.set(l.rope); COV.c.value.set(...l.top); COV.k.value = l.cover; glass.emissiveIntensity = l.lamp; haloM.map = dot; haloM.opacity = clampTo(l.lamp * .16); haloM.needsUpdate = true;
     const tint = (ms, c, k) => ms.forEach(m => m.color.set(c || 0).multiplyScalar(k)); tint(cs, l.puffs, 1.75); tint(hs2, l.high, 1.75); puffs.forEach(p => p.visible = !!l.puffs); highs.forEach(p => p.visible = !!l.high);
     pts.material.color.set(l.part[0]).multiplyScalar(1.6); pts.material.size = l.part[1]; pVel = l.part[2]; pts.geometry.setDrawRange(0, l.part[3]);
     for (const a of [[30, 330, -700, 90, 170, 430], [-330, -30, -700, 90, 170, 430], [-480, 480, -1150, -700, 360, 170], [-480, 480, 90, 480, 260, 110], [-30, 30, -700, -585, 36, 64]]) add(loc.g, grid(l.height, ...a), 0, -LIFT);
-    balloons = addProps(l, loc.g, R, crags, LIFT);
+    balloons = addProps(l, loc.g, R, crags, LIFT, U.noise);
     if (l.planet === 'earth') { const p = earth(130, U); p.position.set(215, 175, -1500); loc.b.add(p); }
     else if (l.planet) { const p = new T.Mesh(new T.SphereGeometry(210, 64, 40), new T.MeshStandardMaterial({ map: planets[l.planet](), roughness: 1, fog: false, envMapIntensity: 0, emissive: 0xffffff, emissiveIntensity: .22 })); p.material.emissiveMap = p.material.map; p.position.set(250, 330, -1500); p.rotation.set(.3, 0, .35); loc.b.add(p);
       const q = new T.RingGeometry(270, 430, 128, 1), u = q.attributes.uv, v = q.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, .5, (Math.hypot(v.getX(i), v.getY(i)) - 270) / 160); const o = new T.Mesh(q, new T.MeshBasicMaterial({ map: planets.ring(), side: T.DoubleSide, transparent: true, opacity: .75, fog: false })); o.position.copy(p.position); o.rotation.set(1.25, .35, 0); loc.b.add(o); }
