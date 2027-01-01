@@ -34,7 +34,7 @@ const SPEED = LEN / CFG.runSeconds;
 // gift name (lower case) -> what it does. fish: a school that hits his head, hook: a boxing glove swings in from the side. Add more gifts here.
 const GIFTS = { rose: { kind: 'fish', label: 'Rose' }, donut: { kind: 'hook', label: 'Donut' } }; GIFTS.doughnut = GIFTS.donut;
 const qs = new URLSearchParams(location.search), TEST = qs.has('test'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (qs.has('stream')) document.body.classList.add('stream');
+if (qs.has('stream')) document.body.classList.add('stream'); if (qs.has('buttons')) document.body.classList.add('buttons'); // ?stream&buttons: the gift buttons stay on screen
 const $ = id => document.getElementById(id), V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), rnd = (a, b) => a + Math.random() * (b - a), lerp = T.MathUtils.lerp, clamp = T.MathUtils.clamp, UP = V(0, 1, 0);
 
 const stage = $('stage'), r = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', canvas: $('c') });
