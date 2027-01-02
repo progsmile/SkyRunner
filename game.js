@@ -10,6 +10,7 @@ import { makeMusic } from './music.js';
 import { giftIcons } from './icons.js';
 import { makeCar } from './car.js';
 import { makeLive } from './live.js';
+import { makeTags } from './tags.js';
 import { makeUnicycle, WHEEL, CRANK } from './unicycle.js';
 
 const CFG = {
@@ -37,8 +38,10 @@ const CFG = {
   together: .5,       // how often he goes over the edge still on the unicycle
   topple: .7,         // lean (radians) past which he cannot stand any more
   hookPower: 1.43,     // a hook hits this many times harder than a whole rose
-  likesPerGust: 100, gustTime: 2.6, gust: 12, // so many likes blow a gust of wind: seconds, and how hard it pushes, m/s2
+  likesPerGust: 100, gustTime: 2.6, gust: 11, wander: .45, // so many likes blow a gust of wind: seconds, and how hard it pushes, m/s2; wander: the wheel never runs quite straight, m/s2
   shieldTime: 8,      // seconds a new follower protects him from fish and punches
+  rude: true,         // a loud FAAH! for every gift, the dearer the longer
+  joy: 10,            // seconds he celebrates at the finish
   bigGift: 100,       // gifts worth this many coins get the whole screen
   lastMetres: 50, lastWind: 1.5, // before the finish: from here on the wind blows from both sides, m/s2
   musicVolume: .4, musicFade: 3, // 0 .. 1, and seconds from one track into the next
@@ -289,8 +292,8 @@ function getUp(dt) {
 
 function restart(next) {
   if (next !== undefined) { H.round = next % LOCATIONS.length; const l = setLocation(H.round); polish(); grav = l.gravity; stage.style.setProperty('--c', l.css); }
-  rag.on = false; Object.assign(H, { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, flail: 0, yaw: 0, y: 0, vy: 0, hitAt: -9, from: null }); for (const k of ['head', 'headV', 'body', 'bodyV', 'lean', 'leanV']) H[k].set(0, 0, 0); camCut = true; $('fade').style.opacity = 0; for (const f of fish) { f.st = 0; f.o.visible = false; } for (const f of hooks) { f.st = 0; f.o.visible = false; } car.st = 0; car.o.visible = false; mono.st = 'ride'; mono.o.visible = true; mono.acc = mono.sp0 = mono.a = 0;
-  tense = false; $('hud').classList.remove('tense'); msg('', ''); $('msg').className = '';
+  rag.on = false; Object.assign(H, { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, flail: 0, yaw: 0, y: 0, vy: 0, hitAt: -9, from: null, won: false }); for (const k of ['head', 'headV', 'body', 'bodyV', 'lean', 'leanV']) H[k].set(0, 0, 0); camCut = true; $('fade').style.opacity = 0; for (const f of fish) { f.st = 0; f.o.visible = false; } for (const f of hooks) { f.st = 0; f.o.visible = false; } car.st = 0; car.o.visible = false; mono.st = 'ride'; mono.o.visible = true; mono.acc = mono.sp0 = mono.a = 0;
+  tags.clear(); tense = false; $('hud').classList.remove('tense'); msg('', ''); $('msg').className = '';
 }
 function msg(a, b, c = '') { $('mt').textContent = a; $('ms').textContent = b; $('msg').className = 'on ' + c; }
 // he cannot stand any more: the ragdoll takes over with the speed and spin he has now. His feet were on the planks, so he goes down on the planks:
@@ -308,7 +311,11 @@ function slip([, foot, knee]) {
   rag.o[foot].y += 3.5 / 120; rag.o[knee].y += 2 / 120; rag.o[0].y += 1 / 120;
 }
 function goOff() { H.st = 'fall'; H.t = 0; H.killTxt = now - H.hitAt < 3 ? `${H.killer} ${H.how} him off` : 'He fell'; slow = calm ? 1 : .4; cry(4); live.fell(now - H.hitAt < 3 && H.killer !== WIND ? H.killer : ''); }
+// On the far side he has won already (H.won). A gift breaks off his joy; once he stands still again he goes on with it. Thrown back onto the bridge he has to ride in again.
+const atGoal = () => H.won && H.z <= -LEN - 2.5;
+function disturb() { if (H.st !== 'finish') return; H.joyT = Math.max(1.8, H.t); H.st = 'run'; H.t = 3; H.flail = 0; H.sp = Math.min(H.sp, 1); $('msg').className = ''; }
 function hit(f) {
+  if (H.st === 'finish' && H.t < CFG.joy) disturb();
   if (shieldLeft > 0 && H.st !== 'fall' && !rag.on) { shieldHit = 1; sfx('ping'); splash(f.o.position, f.hv.clone().normalize().negate(), 5); return; }
   const v = f.hv, d = v.clone().normalize(), k0 = f.power, soft = Math.min(1, k0), dx = v.x * CFG.mass * k0, dz = -v.z * CFG.massZ * k0, tip = dx * (1 + (CFG.sway - 1) * clamp((1 - k0) / .9, 0, 1)); H.killer = f.user; H.hitAt = now; H.how = 'knocked'; U.hit.value = Math.min(1, U.hit.value + .15 * soft); sfx(f.hook ? 'punch' : 'slap', Math.sqrt(soft)); splash(f.o.position, d, Math.ceil(16 * Math.sqrt(soft)));
   if (H.st === 'finish' || H.st === 'swap') return; H.last = now; if (H.st !== 'fall') cry(f.hook ? 2 : 1);
@@ -326,13 +333,13 @@ function throwFish(user) {
   // free fish first, then the ones that have lain on the deck longest. Too few left in a big rush: fewer, heavier fish, so a rose always hits equally hard.
   const pick = fish.filter(f => f.st !== 1).sort((a, b) => (a.st - b.st) || b.t - a.t).slice(0, CFG.school); if (!pick.length) return false;
   const push = pushSide(), d = rnd(.62, .85), x = rnd(2, 5.5), y = rnd(.6, 3.6), z = rnd(11, 15);
-  pick.forEach((f, i) => { f.power = 1 / pick.length; f.st = 1; f.t = -i * CFG.fishGap; f.d = d; f.user = user; f.o.visible = false; // waits until t reaches 0
+  pick.forEach((f, i) => { f.power = 1 / pick.length; f.lead = !i; f.st = 1; f.t = -i * CFG.fishGap; f.d = d; f.user = user; f.o.visible = false; // waits until t reaches 0
     f.off.set(-push * (x + rnd(-.9, .9)), y + rnd(-.6, .6), -z + rnd(-1, 1)); f.w.set(rnd(-4, 4), rnd(-3, 3), rnd(-9, 9)); f.roll = rnd(0, 6); });
   return true;
 }
 const ZP = V(0, 0, 1), q1 = new T.Quaternion();
 function stepFish(dt) {
-  for (const f of fish) if (f.st === 1) { f.t += dt; if (f.t < 0) continue; if (!f.o.visible) { f.a.copy(headPos()).add(f.off); f.o.position.copy(f.a); f.o.visible = true; sfx('whoosh', .4); }
+  for (const f of fish) if (f.st === 1) { f.t += dt; if (f.t < 0) continue; if (!f.o.visible) { f.a.copy(headPos()).add(f.off); f.o.position.copy(f.a); f.o.visible = true; sfx('whoosh', .4); const P = V(), n = f.no = (f.no || 0) + 1; tags.add(f.user, () => f.no === n && (f.st === 1 || f.st === 2 && f.t < (f.lead ? 1.6 : .5)) ? P.copy(f.o.position).setY(f.o.position.y + (f.lead ? .3 : .05)) : null, f.lead ? { size: .25, hold: .5 } : { size: .17, face: true, hold: .2 }); }
     const u = Math.min(1, f.t / f.d), p = f.a.clone().lerp(headPos(), u); p.y += Math.sin(u * Math.PI) * 1.1; f.v.copy(p).sub(f.o.position).divideScalar(Math.max(dt, 1e-3)); f.o.position.copy(p); if (f.v.lengthSq() > .01) { f.o.quaternion.setFromUnitVectors(ZP, f.v.clone().normalize()); f.o.quaternion.multiply(q1.setFromAxisAngle(ZP, f.roll + f.t * 7)); f.o.rotateY(Math.sin(f.t * 40) * .25); }
     if (u >= 1) { f.st = 2; f.t = 0; f.hv = headPos().sub(f.a).divideScalar(f.d); f.hv.z += H.sp; hit(f); f.v.set(rnd(-2.6, 2.6), rnd(2.6, 4.6), -H.sp * .7 + rnd(-1.5, .8)); } }
   else if (f.st === 2) { f.t += dt; f.v.y -= 11 * grav * dt; f.o.position.addScaledVector(f.v, dt); const p = f.o.position, x = p.x - deckX(p.z), y = deckY(p.z) + .09;
@@ -346,7 +353,7 @@ const glove = () => { const g = new T.Group(), add = (geo, mat, x, y, z, sx = 1,
 const hooks = Array.from({ length: 4 }, () => ({ o: glove(), st: 0, t: 0, hv: V(), user: '', hook: true, power: CFG.hookPower }));
 function throwHook(user) {
   const f = hooks.find(f => !f.st); if (!f) return false; f.st = 1; f.t = 0; f.user = user; f.push = pushSide(); f.o.visible = true;
-  f.hv.set(f.push * rnd(2, 5.5) / rnd(.62, .85), 0, 0); sfx('whoosh'); return true; // sideways speed of a fish; hit() multiplies it by power
+  f.hv.set(f.push * rnd(2, 5.5) / rnd(.62, .85), 0, 0); sfx('whoosh'); { const P = V(); tags.add(user, () => f.st === 1 ? P.copy(f.o.position).setY(f.o.position.y + .34) : null, { size: .27, hold: 1.3 }); } return true; // sideways speed of a fish; hit() multiplies it by power
 }
 function stepHooks(dt) {
   for (const f of hooks) if (f.st === 1) { f.t += dt; const u = Math.min(1, f.t / CFG.hookTime), e = u * u, a = lerp(1.25, 0, e), d = lerp(1.9, .3, e), p = headPos().add(V(-f.push * Math.cos(a) * d, -.25 * (1 - e), -Math.sin(a) * d));
@@ -364,6 +371,7 @@ let shakeLeft = 0, shakeV = 0, shakeP = 0, shaker = '', creakAt = 0;
 function stepShake(dt) {
   if (H.st === 'swap') shakeLeft = 0; if (shakeLeft > 0) { shakeLeft -= dt; if (now > creakAt) { creakAt = now + .48; sfx('creak'); } }
   U.shake.value += ((shakeLeft > 0 ? 1 : 0) - U.shake.value) * (1 - Math.exp(-(shakeLeft > 0 ? 4 : 2) * dt)); if (U.shake.value < .002) { U.shake.value = shakeV = 0; shakeP = 0; return; }
+  if (shakeLeft > 0 && H.st === 'finish' && H.t > 1.8 && H.t < CFG.joy) disturb(); if (atGoal() && H.st === 'run' && !rag.on) { H.leanV.x += Math.sin(now * 8) * 9 * U.shake.value * dt; H.vx += Math.sin(now * 8) * 5 * U.shake.value * dt; if (shakeLeft > 0) H.last = now; } // the ground trembles as well
   const p = shakeX(H.z), v = clamp((p - shakeP) / Math.max(dt, 1e-3), -4, 4), a = clamp((v - shakeV) / Math.max(dt, 1e-3), -25, 25); shakeP = p; shakeV = v; // the planks jerk away under his shoes and his body stays behind
   if ((H.st === 'run' || H.st === 'up') && !rag.on && H.y <= 0) { H.leanV.x -= a * CFG.shakePush * dt; H.vx -= a * .1 * dt; if (shakeLeft > 0) { H.killer = shaker; H.hitAt = now; H.how = 'shook'; } }
 }
@@ -371,14 +379,15 @@ function stepShake(dt) {
 const WIND = 'The crowd', gusts = { n: 0, t: 0, dir: 1 }; let tense = false, beatAt = 0, windNow = 0;
 const WN = 46, streaks = new T.InstancedMesh(new T.PlaneGeometry(1, .016), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55, side: T.DoubleSide, depthWrite: false }), WN), ws = Array.from({ length: WN }, () => V(rnd(-5, 5), rnd(-.3, 3), rnd(-7, 2))); streaks.frustumCulled = false; streaks.visible = false; s.add(streaks);
 function stepWind(dt) {
-  const up = (H.st === 'run' || H.st === 'up') && !rag.on, left = LEN + H.z; if (H.st === 'swap' || H.st === 'finish') gusts.n = gusts.t = 0;
+  if (gusts.n && gusts.t <= 0 && H.st === 'finish' && H.t > 1.8 && H.t < CFG.joy) disturb(); const up = (H.st === 'run' || H.st === 'up') && !rag.on, left = LEN + H.z; if (H.st === 'swap') gusts.n = gusts.t = 0;
   if (gusts.n && gusts.t <= 0 && up && H.t > 1.2) { gusts.n--; gusts.t = CFG.gustTime; gusts.dir = Math.random() < .5 ? -1 : 1; sfx('gust'); }
   let a = 0; if (gusts.t > 0) { gusts.t -= dt; a = gusts.dir * CFG.gust * Math.sin(clamp(gusts.t / CFG.gustTime, 0, 1) * Math.PI); if (up) { H.killer = WIND; H.how = 'blew'; H.hitAt = now; } }
-  if (up && left > 0 && left < CFG.lastMetres) { // everybody can see that he is about to make it
+  if (up && !H.won && left > 0 && left < CFG.lastMetres) { // everybody can see that he is about to make it
     if (!tense) { tense = true; $('hud').classList.add('tense'); msg('Last ' + CFG.lastMetres + ' m!', '', 'last'); lastMsg = now; }
     const k = 1 - left / CFG.lastMetres; a += CFG.lastWind * (.4 + .6 * k) * Math.sin(now * 1.7) * Math.sin(now * .63 + 1); if (now > beatAt) { beatAt = now + lerp(.95, .45, k); sfx('beat', .5 + .5 * k); }
   } else if (tense && (left <= 0 || H.st === 'fall')) { tense = false; $('hud').classList.remove('tense'); }
-  if (up && H.z < 0 && left > 0) { H.vx += a * dt; H.leanV.x += a * .32 * dt; }
+  if (up && autopilot && riding() && H.y <= 0) a += CFG.wander * (Math.sin(now * 1.13) + Math.sin(now * 2.31 + 2) * .8) * clamp(H.sp / 5, 0, 1);
+  if (up && H.z < 0 && (left > 0 || H.won)) { H.vx += a * dt; H.leanV.x += a * .32 * dt; }
   windNow += (a - windNow) * (1 - Math.exp(-6 * dt)); const w = clamp((Math.abs(windNow) - .9) / 2.5, 0, 1); streaks.visible = w > .02; if (!streaks.visible) return; streaks.material.opacity = .6 * w;
   ws.forEach((q, i) => { q.x += Math.sign(windNow) * (11 + i % 7) * dt; if (Math.abs(q.x) > 5) q.set(-Math.sign(windNow) * 5, rnd(-.3, 3), rnd(-7, 2)); M4.makeScale(.5 + i % 5 * .22, 1, 1).setPosition(q.x, deckY(H.z + q.z) + q.y, H.z + q.z); streaks.setMatrixAt(i, M4); }); streaks.instanceMatrix.needsUpdate = true;
 }
@@ -391,18 +400,19 @@ function stepShield(dt) { // only counts down while he can use it
 // ---------- a car comes the other way ----------
 const carQ = [], car = { ...makeCar(), st: 0, t: 0, z: 0, x: 0, y: 0, k: 1, v: 0, vx: 0, vy: 0, side: 1, user: '', hit: false }; car.o.visible = false; s.add(car.o); const polish = () => { for (const [a, k] of [...car.shiny, ...mono.shiny]) { a.envMap = s.environment; a.envMapIntensity = k; } }; // the sky of this location in the paint
 function stepCar(dt) {
-  if (!car.st) { if (!carQ.length || (H.st !== 'run' && H.st !== 'up') || H.st === 'run' && H.t < 1.2 || H.z < -LEN + 12) return; Object.assign(car, { st: 1, t: 0, t0: now, z: Math.max(H.z - 42, -LEN - 4), x: 0, y: 0, v: CFG.carSpeed, vx: 0, vy: 0, user: carQ.shift(), hit: false }); car.k = wide(car.z < -LEN ? -LEN + 1 : car.z) * .98; car.o.rotation.set(0, 0, 0); car.o.visible = true; polish(); sfx('horn'); }
+  if (!car.st) { const joy = H.st === 'finish' && H.t > 1.8 && H.t < CFG.joy - 2 || atGoal() && H.st === 'run'; if (!carQ.length || !joy && (H.st !== 'run' && H.st !== 'up' || H.st === 'run' && H.t < 1.2 || H.z < -LEN + 12)) return; Object.assign(car, { st: 1, t: 0, t0: now, z: joy ? H.z - 26 : Math.max(H.z - 42, -LEN - 4), x: 0, y: 0, v: CFG.carSpeed, vx: 0, vy: 0, user: carQ.shift(), hit: false }); car.k = wide(car.z < -LEN ? -LEN + 1 : car.z) * .98; car.o.rotation.set(0, 0, 0); car.o.visible = true; polish(); sfx('horn'); { const P = V(), t0 = car.t0; tags.add(car.user, () => car.st && car.t0 === t0 ? P.copy(car.o.position).setY(car.o.position.y + 1.75 * car.k) : null, { size: .42, far: 4, hold: .4 }); } }
   car.t += dt; const nose = 1.65 * car.k;
   if (car.st === 1) {
     if (car.hit) { car.v = Math.max(3, car.v - 11 * dt); car.vx += car.side * 7 * dt; car.x += car.vx * dt; } // it brakes, slews round and goes over the edge itself
     car.z += car.v * dt; car.y = deckY(car.z); const a = Math.atan2(deckY(car.z - .9) - deckY(car.z + .9), 1.8); car.o.rotation.set(a, car.side * Math.min(.9, Math.abs(car.x) * .7) * (car.hit ? 1 : 0), 0); car.dog.rotation.z = Math.sin(car.t * 9) * .08;
     const px = rag.on ? rag.p[0].x - deckX(rag.p[0].z) : H.x, pz = rag.on ? rag.p[0].z : H.z, py = rag.on ? rag.p[0].y - deckY(pz) : H.y;
-    if (!car.hit && H.st !== 'fall' && H.st !== 'finish' && H.st !== 'swap' && pz > car.z - nose && car.z + nose + .15 > pz && Math.abs(px) < .75 * car.k + .2 && py < 1.1) runOver();
-    if (Math.abs(car.x) > 1.15 * car.k && car.z < 0) { car.st = 2; car.vy = 1; } else if (car.z > 9 || car.t > 9) { car.st = 0; car.o.visible = false; }
+    if (!car.hit && H.st !== 'fall' && H.st !== 'swap' && pz > car.z - nose && car.z + nose + .15 > pz && Math.abs(px) < .75 * car.k + .2 && py < 1.1) runOver();
+    if (Math.abs(car.x) > 1.15 * car.k && car.z < 0 && car.z > -LEN) { car.st = 2; car.vy = 1; } else if (car.z > 9 || car.t > 9) { car.st = 0; car.o.visible = false; }
   } else { car.vy -= 13 * grav * dt; car.y += car.vy * dt; car.x += car.vx * dt; car.z += car.v * dt; car.o.rotation.z -= car.side * 1.7 * dt; car.o.rotation.x += .7 * dt; if (car.t > 9 || car.y < -70) { car.st = 0; car.o.visible = false; } }
   car.o.position.set(car.x + (car.st === 1 ? deckX(car.z) : 0), car.y, car.z); car.o.scale.setScalar(car.k); for (const w of car.wheels) w.rotation.x += car.v / .29 * dt;
 }
 function runOver() {
+  disturb();
   car.hit = true; car.side = Math.random() < .5 ? -1 : 1; H.killer = car.user; H.how = 'drove'; H.hitAt = H.last = now; U.hit.value = 1; sfx('crash'); cry(3);
   const side = (Math.random() < .5 ? -1 : 1) * rnd(.15, 1) * CFG.carSide, v = V(side, rnd(4, 4.8), CFG.carThrow), spin = V(rnd(-5, -2.5), rnd(-2, 2), -side * .6); if (H.from) { H.from = null; }
   H.st = 'down'; H.t = 0; ragStart(v, spin); rag.blast = 1.1; H.y = H.vy = H.vx = H.sp = 0; splash(rag.p[5], V(0, .5, 1), 20); car.side = side > 0 ? -1 : 1;
@@ -418,12 +428,13 @@ function stepConfetti(dt) { if (!conf.visible) return; let on = false; cf.forEac
 const PLAYERS = ['Kate', 'Max_88', 'Luna', 'Oleh', 'Mia.star', 'DonutKing', 'Sofi', 'Big Tom', 'Zoe', 'Artem']; // made-up viewers for the test buttons
 const ICON = giftIcons(), live = window.live = makeLive({ gifts: GIFTS, icon: k => ICON[k], likesPerGust: CFG.likesPerGust, bigGift: CFG.bigGift, store: !!qs.get('ws'), on: {
   gift(user, G, n) {
-    if (G.cars) for (let i = 0; i < n * G.cars && carQ.length < 10; i++) carQ.push(user); if (G.hooks) dq.push({ user, n: Math.min(n * G.hooks, 50) }); if (G.shake) { shakeLeft = Math.min(15, Math.max(0, shakeLeft) + n * G.shake * CFG.shakeTime); shaker = user; }
+    if (CFG.rude) rude(G.icon);
+    if (G.cars) for (let i = 0; i < n * G.cars && carQ.length < 10; i++) carQ.push(user); if (G.hooks) dq.push({ user, n: Math.min(n * G.hooks, 50) }); if (G.shake) { shakeLeft = Math.min(15, Math.max(0, shakeLeft) + n * G.shake * CFG.shakeTime); shaker = user; const P = V(), end = now + CFG.shakeTime; tags.add(user, () => now < end && H.st !== 'swap' ? P.copy(headPos()).setY(headPos().y + .55) : null, { size: .25, hold: .3 }); }
     if (G.fish) { queue.push({ user, n: n * G.fish }); qn += n * G.fish; } rate = Math.max(CFG.minRate, qn / CFG.burstSeconds); if (n * G.coins >= CFG.bigGift) { sfx('fanfare'); if (!G.cars) closeUp(1.2); }
   },
   gust(n) { gusts.n = Math.min(3, gusts.n + n); }, shield() { shieldLeft = Math.min(20, shieldLeft + CFG.shieldTime); sfx('shield'); },
 } });
-window.gift = live.gift;
+const tags = makeTags(s, cam, live.picture); window.gift = live.gift;
 // ?ws=ws://localhost:PORT: gifts, likes and follows as JSON, see live.js
 if (qs.get('ws')) { const go = () => { const w = new WebSocket(qs.get('ws')); w.onmessage = e => { try { live.event(JSON.parse(e.data)); } catch (x) { console.warn('live event: ' + x.message); } }; w.onclose = () => setTimeout(go, 2000); }; go(); }
 
@@ -438,31 +449,43 @@ addEventListener('keyup', e => keys.delete(e.code)); const letGo = () => { keys.
   c.addEventListener('pointerdown', e => { if (stick.id !== null) { ctl.jump = true; return; } window.focus(); c.setPointerCapture(e.pointerId); const b = stage.getBoundingClientRect(); Object.assign(stick, { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: 0, y: 0, t: performance.now(), moved: false }); $('stick').style.left = e.clientX - b.left + 'px'; $('stick').style.top = e.clientY - b.top + 'px'; knob.style.transform = ''; $('stick').className = 'on'; });
   c.addEventListener('pointermove', e => { if (e.pointerId !== stick.id) return; let x = (e.clientX - stick.x0) / R, y = (e.clientY - stick.y0) / R; const l = Math.hypot(x, y); if (l > .25) stick.moved = true; if (l > 1) { x /= l; y /= l; } knob.style.transform = `translate(${x * R}px,${y * R}px)`; const dead = v => Math.abs(v) < .22 ? 0 : v; stick.x = dead(x); stick.y = -dead(y); });
   const up = e => { if (e.pointerId !== stick.id) return; if (!stick.moved && e.type === 'pointerup' && performance.now() - stick.t < 300) ctl.jump = true; stick.id = null; stick.x = stick.y = 0; $('stick').className = ''; }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up); }
-// The bot plays with the same arrow keys as a person, and about as well as one. Each key is either down or up. It notices a blow late, decides at uneven
-// moments, misjudges where he will stop, sometimes hits the wrong arrow first, drifts off the middle, looks away for a second and hops for fun.
-const press = { l: 0, r: 0, f: 1, b: 0 }, mind = { think: 0, seen: -9, ready: 0, wrong: 0, careful: true, err: 0, lane: 0, laneAt: 0, away: 0, awayAt: 0, rest: 0, restAt: 0, hopAt: 0, wake: 0, st: '' };
+// The bot plays with the same arrow keys as a person, and about as well as one. Each key is either down or up. It steers in taps: presses a key for about as long
+// as seems right, lets go, looks what came of it, corrects again. It notices a blow late, flinches from what flies at it, gets nervous after a blow and over the last
+// metres, takes another line when bored, stops to read the chat, wiggles and hops for fun.
+const press = { l: 0, r: 0, f: 1, b: 0 }, mind = { think: 0, seen: -9, ready: 0, wrong: 0, careful: true, lane: 0, laneAt: 0, rest: 0, restAt: 0, hopAt: 0, hops: 0, wake: 0, st: '', key: 0, until: 0, next: 0, nerve: 0, tapAt: 0, tap: 1, idle: 0, idleAt: 0, saw: 0, flinch: 0, brake: 0, seq: [], gap: .1, move: false };
 function bot() {
-  const M = mind, w = wide(H.z); ctl.jump = false;
-  if (M.think > now + 2 || H.st !== M.st && H.st === 'run' && H.t < .1 && H.z > -.5) Object.assign(M, { think: 0, ready: now, lane: 0, laneAt: now + rnd(2, 5), awayAt: now + rnd(6, 14), restAt: now + rnd(5, 14), hopAt: now + rnd(9, 24), wake: now + rnd(.25, .9) }); // a new run: a moment before the finger finds the key
-  if (H.st === 'up' && M.st !== 'up') M.wake = now + rnd(.3, .9); M.st = H.st; // picks himself up first
-  if (H.last !== M.seen) { if (H.last - M.seen > .6) { M.ready = H.last + .16 + .3 * Math.random() ** 2 + (now < M.away ? .25 : 0); M.wrong = Math.random() < .12 ? M.ready + rnd(.1, .22) : 0; M.careful = Math.random() < .75; M.away = 0; } M.seen = H.last; } // only the first blow of a series surprises him
+  const M = mind, w = wide(H.z), some = p => Math.random() < p; ctl.jump = false;
+  if (M.think > now + 2 || H.st !== M.st && H.st === 'run' && H.t < .1 && H.z > -.5) { // a new run: a moment before the finger finds the key
+    Object.assign(M, { think: 0, ready: now, lane: 0, key: 0, until: 0, next: now + .5, nerve: 0, idle: 0, brake: 0, flinch: 0, hops: 0, seq: [], laneAt: now + rnd(1.5, 4), restAt: now + rnd(5, 12), idleAt: now + rnd(22, 55), hopAt: now + rnd(7, 20), wake: now + (some(.25) ? rnd(.9, 1.7) : rnd(.2, .8)) });
+    if (some(.4)) { const d = some(.5) ? 1 : -1; for (let i = 0, n = 2 + Math.random() * 3 | 0; i < n; i++) M.seq.push([i % 2 ? -d : d, rnd(.07, .13), rnd(.05, .12)]); M.next = now + rnd(.1, .5); } // tries the keys: left, right, left
+  }
+  if (H.st === 'up' && M.st !== 'up') { M.wake = now + rnd(.3, 1.1); M.nerve = 1; M.seq = []; } M.st = H.st; // picks himself up first
+  if (H.last !== M.seen) { if (H.last - M.seen > .6) { M.ready = H.last + .16 + .3 * Math.random() ** 2 + (now < M.idle ? .25 : 0); M.wrong = some(.12) ? M.ready + rnd(.1, .22) : 0; M.careful = some(.75); M.idle = 0; M.seq = []; } M.seen = H.last; M.nerve = 1; } // only the first blow of a series surprises him
+  const left = LEN + H.z, final = left < CFG.lastMetres && left > 0; M.nerve = Math.max(final ? .45 : 0, M.nerve - (now - (M.was ?? now)) * .3); M.was = now;
+  if (M.key && now >= M.until) { M.key = 0; M.next = now + (gusts.t > 0 ? rnd(.03, .12) : M.seq.length ? M.gap : rnd(.12, .42) * (1 - .5 * M.nerve)); } // lets go and looks where that took him
   if (now >= M.think) {
-    M.think = now + rnd(.06, .17); const L = H.lean.x + H.leanV.x * .12, calmNow = Math.hypot(H.lean.x, H.lean.z) < .12 && now - H.last > 1.5 && U.shake.value < .1;
-    M.err += (rnd(-.16, .16) * (calmNow ? .6 : 1) - M.err) * .3; if (now > M.laneAt) { M.lane = rnd(-.17, .17) * w; M.laneAt = now + rnd(3, 8); }
-    if (now > M.awayAt) { M.away = now + rnd(.4, 1.1); M.awayAt = now + rnd(9, 20); } if (now > M.restAt) { M.rest = now + rnd(.12, .4); M.restAt = now + rnd(6, 16); }
-    if (now < M.away && calmNow) press.l = press.r = 0; // looks away: lets go of the side keys first, or he would ride off the edge
-    if (now >= M.ready && !(now < M.away && calmNow)) {
-      const real = H.x + H.vx / CFG.grip, stop = real + M.err, off = stop - (calmNow ? M.lane : 0), room = CFG.edge * w - Math.abs(stop); let d = 0;
-      if (Math.abs(L) > .16 && (room > CFG.room * w || L * stop < 0)) d = Math.sign(L); // room to step under himself
-      else if (Math.abs(off) > ((off > 0 ? press.l : press.r) ? .06 : .2) * w) d = -Math.sign(off); // holds the key until he will stop about there
-      if (now < M.wrong && room > .25) d = -d;
-      const shaky = M.careful && Math.hypot(H.lean.x, H.lean.z) > .34 || room < .04; press.f = shaky || now < M.wake || now < M.rest && calmNow ? 0 : 1; press.b = shaky && H.lean.z < -.3 ? 1 : 0;
-      press.l = d < 0 ? 1 : 0; press.r = d > 0 ? 1 : 0;
-      const gap = car.st === 1 && !car.hit ? H.z - car.z : 99; if (gap < 20 && gap > 0 && H.st === 'run') { press.f = 0; press.b = 1; if (gap < 6 && M.scared !== car.user + car.t0) { M.scared = car.user + car.t0; if (Math.random() < .5) ctl.jump = true; } }
-      if (now > M.hopAt) { const gate = Math.abs(-H.z / SPAN - Math.round(-H.z / SPAN)) * SPAN; if (calmNow && H.st === 'run' && Math.abs(real) < .25 * w && gate > 6 && !qn && !dq.length) { ctl.jump = true; M.hopAt = now + rnd(12, 30); } else M.hopAt = now + 1; }
+    M.think = now + rnd(.05, .14); const L = H.lean.x + H.leanV.x * .12, tip = Math.hypot(H.lean.x, H.lean.z), calmNow = tip < .12 && now - H.last > 1.5 && U.shake.value < .1 && gusts.t <= 0;
+    const stop = H.x + H.vx / CFG.grip, room = CFG.edge * w - Math.abs(stop), near = room < .16 * w; // where he will come to rest
+    if (now > M.laneAt) { const wild = calmNow && !final && some(.3); M.lane = rnd(-1, 1) * (wild ? .46 : .3) * w * (1 - .6 * M.nerve); M.laneAt = now + (wild ? rnd(.7, 1.8) : rnd(1.5, 5)); M.move = true; } // rides a little left, a little right
+    if (now > M.restAt) { M.rest = now + rnd(.1, .45); M.restAt = now + rnd(4, 12); } if (now > M.idleAt) { if (calmNow && !final && !near) M.idle = now + rnd(.7, 1.9); M.idleAt = now + rnd(28, 70); }
+    if (now >= M.ready) {
+      if (Math.abs(L) > .16 && (room > CFG.room * w || L * stop < 0)) { M.seq = []; M.key = Math.sign(L) * (now < M.wrong && room > .25 ? -1 : 1); M.until = M.think + .03; } // loses his balance and has room to step under himself
+      else if (near && M.key !== -Math.sign(stop) || now >= M.next && !M.key) { // steers
+        if (near) M.seq = []; const go = M.seq.shift(); if (go) { M.key = go[0]; M.until = now + go[1]; M.gap = go[2]; } else {
+          const off = stop - (calmNow ? M.lane : 0), lazy = (M.move ? .07 : .12 + .06 * (1 - M.nerve)) * w, windy = gusts.t > 0; M.key = 0; if (Math.abs(off) < lazy) M.move = false;
+          if (Math.abs(off) > lazy || near) { const back = -Math.sign(near ? stop : off); M.key = back * (now < M.wrong && room > .25 ? -1 : 1); M.until = now + clamp(Math.abs(off) / CFG.walk * rnd(.65, 1.3 + .25 * M.nerve), .05, .5); if (windy) { M.until = now + rnd(.25, .5); } } // too short or too long, never exact
+          else M.next = now + rnd(.05, .2);
+        } }
+      // sees a gift coming: ducks aside, brakes or does not care
+      const sees = fish.some(f => f.st === 1 && f.t > 0) || hooks.some(f => f.st === 1); if (sees && !M.saw && calmNow) { const q = Math.random(), f = fish.find(f => f.st === 1 && f.t > 0), d = f ? -Math.sign(f.off.x) || 1 : some(.5) ? 1 : -1; if (q < .35 && Math.abs(stop + d * .3) < .5 * w) { M.seq = []; M.key = d; M.until = now + rnd(.08, .18); } else if (q < .65) M.brake = now + rnd(.2, .6); } M.saw = sees;
+      // forward: held down while all is well, in taps when he is nervous
+      if (now > M.tapAt) { M.tap = M.tap && M.nerve > .3 && !final && some(.55 * M.nerve) ? 0 : 1; M.tapAt = now + (M.tap ? rnd(.25, .8) : rnd(.08, .25)); }
+      const shaky = M.careful && tip > .34 || room < .04; press.f = shaky || now < M.wake || now < M.brake || now < M.idle || now < M.rest && calmNow || !M.tap ? 0 : 1; press.b = shaky && H.lean.z < -.3 ? 1 : 0;
+      const gap = car.st === 1 && !car.hit ? H.z - car.z : 99; if (gap < 20 && gap > 0 && H.st === 'run') { press.f = 0; press.b = 1; M.idle = 0; if (gap < 6 && M.scared !== car.user + car.t0) { M.scared = car.user + car.t0; if (some(.5)) ctl.jump = true; } }
+      if (now > M.hopAt) { const gate = Math.abs(-H.z / SPAN - Math.round(-H.z / SPAN)) * SPAN; if (calmNow && H.st === 'run' && H.y <= 0 && Math.abs(stop) < .25 * w && gate > 6 && !qn && !dq.length) { ctl.jump = true; M.hops = M.hops ? M.hops - 1 : some(.3) ? 1 + (Math.random() * 2 | 0) : 0; M.hopAt = now + (M.hops ? rnd(.75, 1) : rnd(10, 28)); } else { M.hopAt = now + .5; M.hops = 0; } } // once in a while two or three hops in a row
     }
   }
-  ctl.x = press.r - press.l; ctl.y = press.f - press.b;
+  press.l = M.key < 0 ? 1 : 0; press.r = M.key > 0 ? 1 : 0; ctl.x = press.r - press.l; ctl.y = press.f - press.b;
 }
 function player() { const on = k => { for (const c of keys) if (KEY[c] === k) return 1; return 0; }; ctl.x = clamp(on('r') - on('l') + stick.x, -1, 1); ctl.y = clamp(on('f') - on('b') + stick.y, -1, 1); if (ctl.x || ctl.y || ctl.jump) $('hint').className = 'off'; }
 
@@ -478,10 +501,10 @@ function fallCamera(dt) {
 }
 let zoomT = 0, zoomK = 0; const closeUp = t => { zoomT = Math.max(zoomT, t); };
 function camera(dt) {
-  if (camCut) { cz = H.z; camCut = false; } else if (H.st !== 'fall' && H.st !== 'swap' && !(H.st === 'finish' && H.sp < .5)) cz = lerp(cz, H.z, 1 - Math.exp(-12 * dt));
+  if (camCut) { cz = H.z; camCut = false; } else if (H.st !== 'fall' && H.st !== 'swap' && !(H.st === 'finish' && H.sp < .5)) cz = lerp(cz, atGoal() && H.st !== 'finish' ? Math.min(H.z, -LEN - 4.7) : H.z, 1 - Math.exp(-12 * dt)); // not behind the gate, its banner would fill the picture
   { const flung = H.st === 'down' && H.how === 'drove' && H.t < 2.2; pull = H.st === 'swap' || H.t < .02 && H.st === 'run' ? 0 : pull + ((flung ? 1 : 0) - pull) * (1 - Math.exp(-(flung ? 9 : 1.6) * dt)); } // steps back when the car throws him at the camera
   cam.position.set(.35, flat(cz) + 2.55 + pull * 1.1, cz + 4.1 + pull * 5.5); cam.rotation.set(-.2, .05, 0);
-  if (car.st === 1 && !car.hit && H.st === 'run' && H.z - car.z > 0 && H.z - car.z < 13) closeUp(.06); // the last moment before the car
+  if (car.st === 1 && !car.hit && (H.st === 'run' || H.st === 'finish') && H.z - car.z > 0 && H.z - car.z < 13) closeUp(.06); // the last moment before the car
   zoomT = Math.max(0, zoomT - dt); zoomK += ((zoomT > 0 && !rag.on ? 1 : 0) - zoomK) * (1 - Math.exp(-(zoomT > 0 && !rag.on ? 7 : 4) * dt));
   if (zoomK > .01 && H.st !== 'fall' && H.st !== 'swap') { baseQ.copy(cam.quaternion); const k = zoomK * zoomK * (3 - 2 * zoomK) * (calm ? .6 : 1), x = H.x + deckX(H.z), y = deckY(H.z); eye.set(x + 1.5, y + 1.75, H.z + 2.5); cam.position.lerp(eye, k); cam.lookAt(x - .1, y + 1.25, H.z - 1.2); cam.quaternion.slerpQuaternions(baseQ, cam.quaternion.clone(), k); }
   if (H.st === 'fall' && rag.on) fallCamera(dt);
@@ -490,39 +513,40 @@ function camera(dt) {
 // ---------- update ----------
 function update(real) {
   slow = zoomT > 0 && !rag.on && H.st !== 'fall' ? Math.max(.3, slow - real * 5) : Math.min(1, slow + real * (H.st === 'fall' ? .5 : 2)); const dt = real * slow; now += dt; H.t += dt; U.t.value = now; U.pz.value = H.z; U.hit.value = Math.max(0, U.hit.value - dt * 1.6); stepShake(dt); stepCar(dt); stepMono(dt); stepConfetti(dt); stepWind(dt); stepShield(dt);
-  const playing = H.st !== 'finish' && H.st !== 'swap' && !(H.st === 'fall' && H.t > 1.2);
+  const playing = !(H.st === 'finish' && (H.t < 1.8 || H.t > CFG.joy - .8)) && H.st !== 'swap' && !(H.st === 'fall' && H.t > 1.2);
   if (qn && playing && !(H.st === 'run' && H.t < 1.2)) { qt += dt * rate; while (qt >= 1 && qn) { qt--; if (!throwFish(queue[0].user)) break; qn--; if (!--queue[0].n) queue.shift(); } } else qt = .99; if (!qn) rate = CFG.minRate;
   dt0 -= dt; if (dq.length && playing && dt0 <= 0 && !(H.st === 'run' && H.t < 1.2) && throwHook(dq[0].user)) { dt0 = CFG.hookGap; if (!--dq[0].n) dq.shift(); }
   if (H.y > 0 && !rag.on) { H.vy -= 13 * grav * dt; H.y += H.vy * dt; if (H.y <= 0) { H.y = H.vy = 0; H.bodyV.z -= 3; sfx('land'); } }
   for (const [a, v, k, c] of [[H.head, H.headV, 150, 11], [H.body, H.bodyV, 90, 8]]) { v.addScaledVector(a, -k * dt).multiplyScalar(Math.exp(-c * dt)); a.addScaledVector(v, dt); a.clampScalar(-1.1, 1.1); }
   H.flail = Math.max(H.st === 'run' ? clamp((Math.abs(H.x) - .5 * wide(H.z)) * 3, 0, .8) : 0, H.st === 'run' ? clamp(H.lean.length() * 3 - .25, 0, 1) : 0, H.flail - dt * 2); // windmills his arms when he is losing it
   if (H.st === 'run' || H.st === 'up') {
-    if (autopilot) bot(); else player();
+    if (autopilot) bot(); else player(); if (atGoal()) { ctl.y = H.z > -LEN - 5.6 ? .4 : 0; ctl.jump = false; if (Math.abs(H.lean.x) < .16) ctl.x = 0; } // has won: keeps his balance and steps clear of the gate
     { const want = H.from ? 0 : SPEED * (riding() ? 1 : CFG.foot) * (ctl.y < 0 ? ctl.y * CFG.back : ctl.y), a = (H.st === 'up' ? 5 : Math.abs(want) < .1 ? 16 : 9) * dt; H.sp += clamp(want - H.sp, -Math.max(a, 16 * dt * (H.sp > want && want >= 0)), a); H.z -= H.sp * dt; if (H.z > 3) { H.z = 3; H.sp = Math.max(0, H.sp); }
       if (ctl.jump && H.y <= 0 && H.st === 'run') { H.vy = CFG.hop * Math.sqrt(grav); H.y = .01; H.jl = -(H.jl || 1); } ctl.jump = false;
-      const mv = !H.from && (riding() || Math.hypot(ctl.x * CFG.walk, want) > .4), yaw = riding() ? Math.atan2(-H.vx, Math.max(Math.abs(H.sp), 3.5)) : Math.atan2(-ctl.x * CFG.walk, want || .01); if (mv) { let d = yaw - H.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); H.yaw += d * (1 - Math.exp(-9 * dt)); } } // faces where he runs; on the unicycle he rolls back without turning round
+      const mv = !H.from && !atGoal() && (riding() || Math.hypot(ctl.x * CFG.walk, want) > .4), yaw = riding() ? Math.atan2(-H.vx, Math.max(Math.abs(H.sp), 3.5)) : Math.atan2(-ctl.x * CFG.walk, want || .01); if (mv) { let d = yaw - H.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); H.yaw += d * (1 - Math.exp(-9 * dt)); } } // faces where he runs; on the unicycle he rolls back without turning round
     { const tgt = H.from ? 0 : ctl.x * CFG.walk, air = H.y > .05, onB = H.z < 0 && H.z > -LEN, edge = CFG.edge * wide(H.z);
-      H.vx = tgt + (H.vx - tgt) * Math.exp(-CFG.grip * dt); H.x += H.vx * dt; if (!onB) H.x = clamp(H.x, -edge, edge);
+      H.vx = tgt + (H.vx - tgt) * Math.exp(-CFG.grip * dt); H.x += H.vx * dt; if (!onB) { const e = atGoal() ? 1.8 : edge; H.x = clamp(H.x, -e, e); }
       const hold = Math.abs(H.x) > edge - .06 ? .12 : .28, L = H.lean, W = H.leanV; // his muscles can only correct so much, less at the edge of the planks
       for (const k of ['x', 'z']) { const out = k === 'x' && L.x * H.x > 0 ? hold : .28; W[k] += (-40 * clamp(L[k], -out, out) + 14 * L[k] - (air ? 1 : 4) * W[k]) * dt; W[k] = clamp(W[k], -8, 8); L[k] = clamp(L[k] + W[k] * dt, -1.1, 1.1); }
       if (!air && ctl.x * L.x > 0) W.x -= ctl.x * CFG.step * Math.min(1, Math.abs(L.x) * 5) * dt;
       runPosts(); if (rag.on) { /* the post has knocked him down */ }
-      else if (onB && Math.hypot(L.x, L.z) > CFG.topple) topple(); else if (onB) { const f = voidStep(); if (f) slip(f); } else { const q = Math.exp(-8 * dt); L.multiplyScalar(q); W.multiplyScalar(q); } }
+      else if ((onB || atGoal()) && Math.hypot(L.x, L.z) > CFG.topple) topple(); else if (onB) { const f = voidStep(); if (f) slip(f); } else if (!atGoal()) { const q = Math.exp(-8 * dt); L.multiplyScalar(q); W.multiplyScalar(q); } }
     if (H.st === 'run' && $('msg').className.includes('intro') && H.t > 2.2 || $('msg').className.includes('last') && now - lastMsg > 2) $('msg').className = '';
     if (rag.on) ragPose(); else if (H.from) getUp(dt);
     else animate(dt, clamp(Math.hypot(H.sp, H.st === 'finish' ? 0 : ctl.x * CFG.walk * 1.3) / 3, 0, 1));
-    if (!rag.on && !H.from && H.z <= -LEN - 2.5) { H.st = 'finish'; H.t = 0; H.from = null; live.finished(); const n = (H.round + 1) % LOCATIONS.length; msg('Finish!', `Next: ${LOCATIONS[n].name}`, 'win'); sfx('win'); popConfetti(70); }
+    if (!rag.on && !H.from && atGoal()) { if (now - H.last > .8 && H.z < -LEN - 5.4 && H.lean.length() < .12 && H.y <= 0 && gusts.t <= 0 && !(car.st === 1 && !car.hit)) { H.st = 'finish'; H.t = now - H.wonAt > CFG.joy + 25 ? CFG.joy : H.joyT; } } // not for ever, even if the gifts never stop
+    else if (!rag.on && !H.from && H.z <= -LEN - 2.5) { H.st = 'finish'; H.t = 0; H.from = null; H.won = true; H.wonAt = now; H.joyT = 1.8; live.finished(); const n = (H.round + 1) % LOCATIONS.length; msg('Finish!', `Next: ${LOCATIONS[n].name}`, 'win'); sfx('win'); popConfetti(70); }
   } else if (H.st === 'down' || H.st === 'fall') {
     if (H.st === 'down') H.z = lerp(H.z, rag.p[0].z, 1 - Math.exp(-8 * dt)); 
     rag.acc += dt; while (rag.acc > 1 / 120) { ragStep(); rag.acc -= 1 / 120; } m.updateMatrixWorld(true); ragPose(); holdMono(); if (H.st === 'down' && H.t > 4 && rag.p[0].y < deckY(rag.p[0].z) - .12) rag.over = true; if (H.st === 'down' && rag.over) goOff();
     if (H.st === 'down' && H.t > 1.5 && now - H.last > .6 && !rag.over && rag.p[0].y - deckY(rag.p[0].z) < .9 && rag.p[0].y - deckY(rag.p[0].z) > -.12) { const x = rag.p[0].x - deckX(rag.p[0].z); if (rag.p[0].z < 0 && rag.p[0].z > -LEN && Math.abs(x) > CFG.deck * wide(rag.p[0].z) - .08) for (const q of rag.o) q.x -= Math.sign(x) * 14 * dt / 120; else startUp(); } // hangs over the edge: slides off
     if (H.st === 'fall') { if (H.t > .7 && $('mt').textContent !== 'Fell off!') msg('Fell off!', `${H.killTxt} at ${Math.round(-H.z)} m`, 'intro'); if (H.t > 2) $('fade').style.opacity = clamp((H.t - 2) / .6, 0, 1); if (H.t > 3) { restart(H.round + 1); animate(0, 0); } }
   } else if (H.st === 'finish') {
-    H.sp = Math.max(0, H.sp - dt * 7); H.z -= H.sp * dt; H.x *= Math.exp(-3 * dt); H.lean.multiplyScalar(Math.exp(-8 * dt)); H.leanV.set(0, 0, 0); H.yaw = lerp(H.yaw, Math.PI * (riding() ? 3 * T.MathUtils.smoothstep(H.t, .5, 1.6) : T.MathUtils.smoothstep(H.t, .7, 1.4)), 1 - Math.exp(-14 * dt)); H.flail = H.t > 1.3 ? .9 : 0; if (H.t > 1.5 && H.t < 3.6 && H.y <= 0 && H.sp < .5) { H.y = .01; H.vy = 2.9 * Math.sqrt(grav); popConfetti(34); } // jumps for joy
+    H.sp = Math.max(0, H.sp - dt * 7); H.z -= H.sp * dt; H.x *= Math.exp(-3 * dt); H.lean.multiplyScalar(Math.exp(-8 * dt)); H.leanV.set(0, 0, 0); H.yaw = lerp(H.yaw, Math.PI * ((riding() ? 3 * T.MathUtils.smoothstep(H.t, .5, 1.6) : T.MathUtils.smoothstep(H.t, .7, 1.4)) + 2 * T.MathUtils.smoothstep(H.t, 4.3, 5.4) - 2 * T.MathUtils.smoothstep(H.t, 7.3, 8.4)), 1 - Math.exp(-14 * dt)); H.flail = H.t > 1.3 ? .9 : 0; if (H.t > 1.5 && H.t < CFG.joy - .6 && H.y <= 0 && H.sp < .5 && now > (H.joyAt || 0)) { H.joyAt = now + (Math.random() < .3 ? rnd(.9, 1.3) : 0); if (Math.random() < .45) cry(5); H.y = .01; H.vy = 2.9 * Math.sqrt(grav); popConfetti(34); } // jumps for joy
     animate(dt, clamp(Math.hypot(H.sp, H.st === 'finish' ? 0 : ctl.x * CFG.walk * 1.3) / 3, 0, 1)); // turns round and cheers at the camera
-    if (H.t > 4) $('fade').style.opacity = clamp((H.t - 4) / .6, 0, 1); if (H.t > 4.8) { H.st = 'swap'; H.t = 0; }
+    if (H.t > CFG.joy) $('fade').style.opacity = clamp((H.t - CFG.joy) / .6, 0, 1); if (H.t > CFG.joy + .8) { H.st = 'swap'; H.t = 0; }
   } else { restart(H.round + 1); animate(0, 0); }
-  stepFish(dt); stepHooks(dt); stepDrops(dt); placeSpot(); camera(real); const f = rag.on ? rag.p[0].clone() : V(H.x, deckY(H.z), H.z - 2); follow(cam, f, dt); hud(); 
+  stepFish(dt); stepHooks(dt); stepDrops(dt); placeSpot(); camera(real); tags.step(dt, H.sp); const f = rag.on ? rag.p[0].clone() : V(H.x, deckY(H.z), H.z - 2); follow(cam, f, dt); hud(); 
 }
 let lastH = -1; function hud() {
   const d = clamp(-H.z / LEN, 0, 1), c = Math.round(d * LEN); if (c === lastH) return; lastH = c;
@@ -540,6 +564,31 @@ function slap(v) {
   part('highpass', 2600, 1800, .7, 0, .035, 1); part('bandpass', 1250, 620, 1.6, 0, .11, 2.4); tone(260 * k, 75, .09, .55 * g0);
   part('bandpass', 420, 1500, 5, .035, .10, 1.3); part('bandpass', 1700, 800, 2, rnd(.10, .14), .05, .8);
 }
+// The noise of a gift. [kind: 'fa' (a shout: FAAH!), 'fart' or 'burp', seconds, pitch in Hz, loudness]
+const RUDE = { rose: ['fa', .5, 300, .62], fingerheart: ['fa', .6, 325, .68], rosa: ['fa', .85, 290, .76], donut: ['fa', 1.25, 310, .86], corgi: ['fa', 2.1, 285, 1] }; let rudeEnd = -9;
+function rude(key) { if (!ac || ac.state !== 'running' || !RUDE[key]) return; const c = ac.currentTime, [kind, sec, hz, vol] = RUDE[key]; if (c < rudeEnd && sec < 2) return; rudeEnd = c + Math.min(sec, 1) + .15; music.duck(.25, sec); (kind === 'fa' ? shoutFa(sec * rnd(.92, 1.1), hz * rnd(.94, 1.07), vol) : rudeNoise(kind, sec * rnd(.85, 1.2), hz * rnd(.88, 1.14), vol)); }
+// FAAH! A sharp f, then a wide open, overdriven a that holds its note, drops at the very end and rings on in an echo
+function shoutFa(t, hz, vol) {
+  const c = ac.currentTime, a = c + .07, e = a + t, mix = ac.createGain(), env = ac.createGain(), drive = ac.createWaveShaper(), end = ac.createGain(), f = ac.createBufferSource(), fF = ac.createBiquadFilter(), fG = ac.createGain(), vib = ac.createOscillator(), vibG = ac.createGain(), air = ac.createBufferSource(), airG = ac.createGain();
+  drive.curve = Float32Array.from({ length: 257 }, (_, i) => Math.tanh((i / 128 - 1) * 2.6)); drive.oversample = '2x'; end.gain.value = vol * .62;
+  f.buffer = nb; fF.type = 'highpass'; fF.frequency.value = 2800; fG.gain.setValueAtTime(.0001, c); fG.gain.exponentialRampToValueAtTime(.5, c + .03); fG.gain.exponentialRampToValueAtTime(.001, c + .12); f.connect(fF).connect(fG).connect(end); f.start(c, Math.random()); f.stop(c + .13);
+  env.gain.setValueAtTime(.0001, c); env.gain.setValueAtTime(.0001, c + .055); env.gain.exponentialRampToValueAtTime(1, a + .02); env.gain.setValueAtTime(1, a + t * .72); env.gain.exponentialRampToValueAtTime(.001, e);
+  vib.type = 'triangle'; vib.frequency.value = 27; vibG.gain.value = hz * .035; vib.connect(vibG); air.buffer = nb; air.loop = true; airG.gain.value = .3; air.connect(airG); // hoarse with shouting
+  for (const d of [1, 1.006, .5]) { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(hz * d * .72, c); o.frequency.exponentialRampToValueAtTime(hz * d * 1.06, a + .06); o.frequency.exponentialRampToValueAtTime(hz * d, a + t * .6); o.frequency.exponentialRampToValueAtTime(hz * d * .68, e); g.gain.value = d === .5 ? .25 : .5; vibG.connect(o.frequency); o.connect(g).connect(mix); o.start(c); o.stop(e); }
+  airG.connect(mix); for (const [fr, q, g] of [[830, 4, 1.5], [1280, 5, 1.1], [2700, 6, .6], [3500, 7, .4]]) { const b = ac.createBiquadFilter(), bg = ac.createGain(); b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(fr * .6, c); b.frequency.linearRampToValueAtTime(fr, a + .05); bg.gain.value = g; mix.connect(b); b.connect(bg).connect(env); }
+  env.connect(drive).connect(end); end.connect(out); let src = end; for (const [s, g] of [[.13, .34], [.17, .5]]) { const d = ac.createDelay(.5), dg = ac.createGain(); d.delayTime.value = s; dg.gain.value = g; src.connect(d).connect(dg).connect(out); src = dg; }
+  for (const n of [vib, air]) { n.start(c); n.stop(e); }
+}
+function rudeNoise(kind, t, hz, vol) {
+  const c = ac.currentTime, o = ac.createOscillator(), air = ac.createBufferSource(), airG = ac.createGain(), flap = ac.createGain(), env = ac.createGain(), fart = kind === 'fart'; o.type = 'sawtooth'; air.buffer = nb; air.loop = true; airG.gain.value = fart ? .35 : .5;
+  // the pitch staggers about; a fart squeaks up at the end, a burp sinks
+  for (let s = 0; s <= t; s += .045) { const u = s / t; o.frequency.linearRampToValueAtTime(hz * rnd(.86, 1.14) * (fart ? 1 - .22 * Math.sin(u * 3.1) + .75 * Math.max(0, u - .8) * 5 * .6 : 1.25 - .5 * u), c + s + .001); }
+  // lips that flap: short gaps at uneven moments, wider apart towards the end
+  flap.gain.setValueAtTime(1, c); for (let s = rnd(.03, .05); s < t; s += fart ? rnd(.028, .06) * (1 + s / t) : rnd(.05, .1)) { flap.gain.setTargetAtTime(fart ? .12 : .4, c + s, .003); flap.gain.setTargetAtTime(rnd(.75, 1), c + s + rnd(.008, .018), .004); }
+  env.gain.setValueAtTime(.0001, c); env.gain.exponentialRampToValueAtTime(vol, c + .025); env.gain.setValueAtTime(vol, c + t * .7); env.gain.exponentialRampToValueAtTime(.001, c + t);
+  for (const [f0, f1, q, g] of fart ? [[210, 260, 1.2, 1], [620, 900, 2.5, .55], [1500, 1900, 3, .16]] : [[520, 400, 4, 1.2], [980, 760, 6, .7], [2350, 2200, 7, .22]]) { const b = ac.createBiquadFilter(), bg = ac.createGain(); b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f0, c); b.frequency.linearRampToValueAtTime(f1, c + t); bg.gain.value = g; o.connect(b); air.connect(airG).connect(b); b.connect(bg).connect(flap); }
+  flap.connect(env).connect(out); o.start(c); o.stop(c + t); air.start(c, Math.random()); air.stop(c + t);
+}
 const DUCK = { slap: [.6, .15], bonk: [.45, .25], punch: [.35, .35], horn: [.5, .6], crash: [.2, .6], cry: [.3, 1.6] }; // music: how quiet, for how many seconds
 const MORE = { // sounds of the stream events
   beat: v => { tone(62, 42, .13, .9 * v); tone(56, 38, .16, .7 * v, 'sine', .17); }, ping: () => { tone(1250, 1900, .16, .16); tone(2500, 2100, .22, .07); }, shield: () => [440, 660, 990].forEach((f, i) => tone(f, f * 1.02, .35, .13, 'sine', i * .07)),
@@ -552,11 +601,12 @@ const VOWEL = { a: [760, 1180, 2550], o: [500, 880, 2450], u: [340, 820, 2250], 
 const CRIES = { 1: [['hu', [165, 120], .17, .25], ['a', [215, 150], .17, .15], ['ou', [175, 105], .22, .2, 1], ['au', [235, 130], .3, .1], ['hh', [135, 95], .2, .55], ['ai', [245, 290, 200], .27, .1]], // a slap
   2: [['ou', [225, 95], .36, .35, 1], ['au', [300, 130], .46, .25], ['ha', [200, 245, 100], .42, .6], ['eu', [270, 110], .38, .4, 1]], // a punch
   3: [['ao', [330, 400, 150], .8, .55], ['ha', [280, 420, 170], .75, .5]], // the car
-  4: [['aaao', [300, 430, 395, 170], 2.3, .3], ['oaaa', [260, 400, 440, 190], 2.4, .35]] }; // falls off
+  4: [['aaao', [300, 430, 395, 170], 2.3, .3], ['oaaa', [260, 400, 440, 190], 2.4, .35]], // falls off
+  5: [['uaa', [210, 380, 330], .75, .1], ['ieaa', [260, 400, 420, 250], .8, .15], ['hahaha', [250, 330, 230, 310, 210, 280], .95, .1]] }; // joy
 let cryAt = -9, cryEnd = -9, lastCry, mouth;
 function cry(level) {
   if (!ac || ac.state !== 'running') return; const c = ac.currentTime; if (level === 1 ? c < cryEnd + .12 || c < cryAt + .42 : level === 2 && c < cryAt + .2) return; // he needs a breath between two slaps
-  const list = CRIES[level].filter(q => q !== lastCry), q = lastCry = list[Math.random() * list.length | 0], [vow, pitch, sec, rough, puff] = q, t = sec * rnd(.9, 1.15), k = rnd(.93, 1.08), vol = [0, .5, .8, 1, .75][level]; cryAt = c; cryEnd = c + t;
+  const list = CRIES[level].filter(q => q !== lastCry), q = lastCry = list[Math.random() * list.length | 0], [vow, pitch, sec, rough, puff] = q, t = sec * rnd(.9, 1.15), k = rnd(.93, 1.08), vol = [0, .5, .8, 1, .75, .6][level]; cryAt = c; cryEnd = c + t;
   if (mouth) mouth.gain.setTargetAtTime(0, c, .015); mouth = ac.createGain(); mouth.connect(out); if (level > 2) music.duck(...DUCK.cry);
   const env = ac.createGain(), o = ac.createOscillator(), air = ac.createBufferSource(), airG = ac.createGain(), rasp = ac.createOscillator(), raspG = ac.createGain();
   env.gain.setValueAtTime(.0001, c); env.gain.exponentialRampToValueAtTime(vol, c + .018); env.gain.setValueAtTime(vol, c + t * .45); env.gain.exponentialRampToValueAtTime(.001, c + t);
@@ -567,16 +617,14 @@ function cry(level) {
   env.connect(mouth); for (const n of [o, rasp]) { n.start(c); n.stop(c + t); } air.start(c, Math.random()); air.stop(c + t); if (puff) noise(1900, 700, t + .1, .1 * vol);
 }
 if (qs.has('stream')) audio(); for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { audio(); if (ac?.state === 'suspended') ac.resume(); });
-const showMute = () => { $('mute').classList.toggle('off', muted); $('mute').setAttribute('aria-pressed', muted); }; showMute();
-const mute = () => { muted = !muted; try { localStorage.setItem('muted', muted ? '1' : '0'); } catch { } if (out) out.gain.setTargetAtTime(muted ? 0 : 1, ac.currentTime, .03); showMute(); };
-$('mute').onclick = e => { if (e.detail) e.currentTarget.blur(); mute(); }; addEventListener('keydown', e => { if (e.code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) mute(); });
+const mute = () => { muted = !muted; try { localStorage.setItem('muted', muted ? '1' : '0'); } catch { } if (out) out.gain.setTargetAtTime(muted ? 0 : 1, ac.currentTime, .03); }; // key M
+addEventListener('keydown', e => { if (e.code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) mute(); });
 
 let skipping = false; const nextRound = () => { if (skipping) return; skipping = true; $('fade').style.opacity = 1; setTimeout(() => { restart(H.round + 1); skipping = false; }, 60); }; // the pause lets the fade show while the location is built
-$('n1').onclick = e => { if (e.detail) e.currentTarget.blur(); nextRound(); };
 document.querySelectorAll('[data-n]').forEach(b => b.onclick = e => { if (e.detail) b.blur(); window.gift({ user: PLAYERS[Math.random() * PLAYERS.length | 0], gift: b.dataset.g || 'rose', count: +b.dataset.n }); });
 $('likes').onclick = e => { if (e.detail) $('likes').blur(); live.like({ count: 25 }); }; $('follow').onclick = e => { if (e.detail) $('follow').blur(); live.follow({ user: PLAYERS[Math.random() * PLAYERS.length | 0] }); };
 if (qs.has('stream') && !qs.has('buttons')) for (const id of ['test', 'free']) $(id).inert = true; // on the stream they only tell the viewers what there is
- addEventListener('keydown', e => { if (e.code === 'KeyN' && !e.repeat && !qs.has('stream')) nextRound(); }); // N: the same as the Next round button
+ addEventListener('keydown', e => { if (e.code === 'KeyN' && !e.repeat && !qs.has('stream')) nextRound(); }); // N: next location
 
 for (const im of document.querySelectorAll('[data-icon]')) im.src = ICON[im.dataset.icon];
 
@@ -584,5 +632,5 @@ for (const im of document.querySelectorAll('[data-icon]')) im.src = ICON[im.data
 if (autopilot) $('hint').className = 'off';
 restart(H.round); animate(0, 0); update(1 / 60); polish(); car.o.visible = true; render(); car.o.visible = false; // the first car must not wait for its shaders
  document.body.classList.add('ready');
-window.G = { CFG, live, get shield() { return shieldLeft; }, gusts, crags, ctl, set auto(v) { autopilot = v; }, B, deckY, deckX, hooks, step: update, H, s, T, rag, fish, cam, car, mono, polish, cry, get audio() { return { ac, out }; }, startUp, sim: t => { for (let i = 0; i < t * 60; i++) update(1 / 60); }, draw: render, get queue() { return qn; }, get music() { return music; }, get volume() { return out?.gain.value; }, go: restart };
+window.G = { CFG, live, tags, press, get shield() { return shieldLeft; }, gusts, crags, ctl, set auto(v) { autopilot = v; }, B, deckY, deckX, hooks, step: update, H, s, T, rag, fish, cam, car, mono, polish, cry, get audio() { return { ac, out }; }, startUp, sim: t => { for (let i = 0; i < t * 60; i++) update(1 / 60); }, draw: render, get queue() { return qn; }, get music() { return music; }, get volume() { return out?.gain.value; }, go: restart };
 if (!TEST) { let p = performance.now(), slowN = 0, fr = 0; r.setAnimationLoop(t => { const d = (t - p) / 1000; p = t; for (let left = Math.min(d, .1); left > 0; left -= 1 / 60) update(Math.min(left, 1 / 60)); render(); if (d < .5 && ++fr > 30) { slowN += d > .026 ? 1 : -.5; slowN = Math.max(0, slowN); if (slowN > 90 && pr > 1) { pr = Math.max(1, pr * .85); slowN = 0; fr = 0; size(); } } }); }

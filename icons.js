@@ -1,4 +1,4 @@
-// Small 3D pictures of the gifts for the buttons and the feed. Modelled and rendered once at start with a renderer of its own.
+// Small 3D pictures of the gifts for the buttons and the big cards. Modelled and rendered once at start with a renderer of its own.
 import * as T from 'three';
 const mat = (color, roughness = .45, o = {}) => new T.MeshPhysicalMaterial({ color, roughness, clearcoat: .4, clearcoatRoughness: .3, side: T.DoubleSide, ...o });
 const add = (g, geo, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const o = new T.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
