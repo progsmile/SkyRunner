@@ -18,6 +18,7 @@
 #hint{position:absolute;inset:auto 6cqw 7cqh;text-align:center;font-weight:700;font-size:max(16px,4.4cqw);text-shadow:0 .4cqw 1.4cqw #0a1c30;pointer-events:none;transition:opacity .4s}#hint.off,.stream #hint{opacity:0}#hint .t{display:none}@media(pointer:coarse){#hint .k{display:none}#hint .t{display:inline}}
 #fade{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 #test{display:flex;gap:1.2cqw}#test button{flex:1 1 0;min-width:0;min-height:0;padding:.8cqw .2cqw 1.2cqw;display:grid;justify-items:center;border-radius:2.6cqw;background:#0d1626b8;font:700 2.55cqw/1.2 Rubik,Arial,sans-serif;white-space:nowrap;pointer-events:auto;transition:transform .12s,background .12s}#test small{font-size:2.7cqw;font-weight:700;color:#ffe08a}#test button:hover{background:#1c2a44d9}#test button:active{transform:scale(.93)}#test img{width:10cqw;aspect-ratio:1;display:block;pointer-events:none}button{flex:1 1 28%;min-height:46px;border:0;border-radius:12px;background:#c8102e;color:#fff;font:700 16px Rubik,Arial,sans-serif;cursor:pointer}button:hover{background:#e0213f}button:active{transform:translateY(2px)}button:focus-visible{outline:3px solid #fff}#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 85% 75% at 50% 52%,transparent 60%,#05080d2e)}#grain{position:absolute;inset:-64px;pointer-events:none;animation:grain .5s steps(1) infinite}@keyframes grain{0%{transform:translate(0,0)}25%{transform:translate(-31px,17px)}50%{transform:translate(23px,-41px)}75%{transform:translate(-13px,-29px)}}
+#title{position:absolute;inset:11cqh 0 auto;text-align:center;font-weight:900;font-size:25cqw;line-height:.88;letter-spacing:-.03em;color:#fff;opacity:0;pointer-events:none;text-shadow:0 .6cqw 0 #1d5fa8,0 1.2cqw 0 #174c88,0 2cqw 5cqw #0a1c30aa}#title b{display:block;color:#ffd23f;font-weight:900}.preview :is(#hud,#msg,#big,#hint,#stick){display:none!important}.preview{cursor:none}
 #load{position:absolute;inset:0;display:grid;place-content:center;text-align:center;background:#1d5fa8;font-weight:900;font-size:10cqw;transition:opacity .5s}#load span{font-size:5cqw;font-weight:500}.ready #load{opacity:0;pointer-events:none}
 @media(prefers-reduced-motion:reduce){#msg{transition:none}#grain,.pop,.tense #dist{animation:none!important}}
 </style>
@@ -28,7 +29,7 @@
 <div id="free"><button id="likes"><i id="lb"></i><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg><span><span id="lk"></span> likes = wind</span></button><button id="follow"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2l8 3v6c0 5-3.400 9-8 11-4.600-2-8-6-8-11V5z"/></svg><span>Follow = shield</span></button></div>
 <div id="side"><div id="board"><div id="top"></div><div id="hunter"></div></div></div></div>
 <div id="msg"><div id="mt"></div><div id="ms"></div></div>
-<div id="big"></div>
+<div id="big"></div><div id="title">Sky<b>Bridge</b></div>
 <div id="stick"><i></i></div><div id="hint"><span class="k">WASD or arrows to run, Space to jump</span><span class="t">Drag to run, tap to jump</span></div>
 <div id="load">Sky Bridge<span>Loading <b id="pct">0%</b></span></div></div>
 <script>addEventListener('unhandledrejection',e=>{document.getElementById('load').lastElementChild.textContent='Could not start 3D: '+(e.reason?.message||e.reason)})</script>

@@ -169,19 +169,21 @@ c=mix(c,uHor,smoothstep(150.,uKind==3?1400.:900.,d)*(uKind==2?.75:1.));gl_FragCo
     ring: () => tex(64, 512, (x, w, h) => { for (let y = 0; y < h; y++) { const n = fbm(y * .035, 3), q = fbm(y * .15, 8); x.fillStyle = `hsl(${285 + n * 70},${45 + q * 20}%,${35 + n * 40}%)`; x.fillRect(0, y, w, 1); } })
   };
   const free = o => o.traverse(m => { if (m.isInstancedMesh) m.dispose(); if (m.geometry) m.geometry.dispose(); if (m.material && m.material !== mm) { m.material.map?.dispose(); m.material.dispose(); } });
-  const setLocation = i => {
-    const l = cur = LOCATIONS[i % LOCATIONS.length], S = (u, a) => u.value.set(...a); if (loc) { s.remove(loc.g); back.remove(loc.b); free(loc.g); free(loc.b); }
-    loc = { g: new T.Group(), b: new T.Group() }; s.add(loc.g); back.add(loc.b);
+  const kept = new Map(); // locations that stay in memory, so that the trailer can jump between them at once
+  const setLocation = (i, keep) => {
+    const l = cur = LOCATIONS[i % LOCATIONS.length], S = (u, a) => u.value.set(...a); if (loc) { s.remove(loc.g); back.remove(loc.b); if (!loc.kept) { free(loc.g); free(loc.b); } }
+    const old = kept.get(i); loc = old || { g: new T.Group(), b: new T.Group(), kept: !!keep }; s.add(loc.g); back.add(loc.b);
     S(SU.h0, l.sky[0]); S(SU.h1, l.sky[1]); S(SU.h2, l.sky[2]); S(SU.sc, l.sun); S(SU.k, [l.stars, l.aurora, l.sunSize]); { const c = new T.Color(l.high || 0); SU.cl.value.set(c.r, c.g, c.b, l.high ? .92 : 0); }
     S(TU.uRA, l.rock[0]); S(TU.uRB, l.rock[1]); S(TU.uRC, l.rock[2]); S(TU.uTop, l.top); S(TU.uTS, l.ts); S(TU.uStr, l.strata); S(TU.uGlow, l.glow); S(TU.uFade, l.fade); S(TU.uSA, l.sea[0]); S(TU.uSB, l.sea[1]); TU.uKind.value = l.kind; TU.uBump.value = l.bump; TU.uBeach.value = l.beach || 0;
     s.fog.color.set(l.fog[0]); s.fog.near = l.fog[1] * .8; s.fog.far = l.fog[2] * 1.1; if (l.kind) TU.uHor.value.set(...l.sky[0]); else TU.uHor.value.set(...l.sky[0]).lerp(SU.h0.value.clone().multiplyScalar(1.5), .8);
     L.color.set(l.light); L.intensity = l.li * 1.15; hemi.color.set(l.hemi[0]); hemi.groundColor.set(l.hemi[1]); hemi.intensity = l.hi * .82; fill.color.set(l.light); r.toneMappingExposure = l.exp * BRIGHT;
-    envRT?.dispose(); envRT = pm.fromScene(es, 0, .1, 4000); s.environment = envRT.texture;
+    if (old) envRT = old.env; else { if (!keep) envRT?.dispose(); envRT = pm.fromScene(es, 0, .1, 4000); loc.env = envRT; } s.environment = envRT.texture;
     planks.forEach(m => m.color.set(l.plank)); wood.color.set(0xb9a48c).multiply(new T.Color(l.plank)); big.map = l.candyRope ? candyTex : ropeTex; big.color.set(l.rope); big.emissive.set(l.ropeGlow); big.bumpScale = l.candyRope ? 0 : 5; windM.map = big.map; windM.color.set(l.rope); COV.c.value.set(...l.top); COV.k.value = l.cover; glass.emissiveIntensity = l.lamp; haloM.map = dot; haloM.opacity = clampTo(l.lamp * .16); haloM.needsUpdate = true;
     const tint = (ms, c, k) => ms.forEach(m => m.color.set(c || 0).multiplyScalar(k)); tint(cs, l.puffs, 1.75); tint(hs2, l.high, 1.75); puffs.forEach(p => p.visible = !!l.puffs); highs.forEach(p => p.visible = false);
     pts.material.color.set(l.part[0]).multiplyScalar(1.6); pts.material.size = l.part[1]; pVel = l.part[2]; pts.geometry.setDrawRange(0, l.part[3]);
+    if (old) { balloons = old.balloons; return l; }
     for (const a of [[30, 330, -700, 90, 170, 430], [-330, -30, -700, 90, 170, 430], [-480, 480, -1150, -700, 360, 170], [-480, 480, 90, 480, 260, 110], [-30, 30, -700, -585, 36, 64]]) add(loc.g, grid(l.height, ...a), 0, -LIFT);
-    balloons = addProps(l, loc.g, R, crags, LIFT, U.noise);
+    balloons = loc.balloons = addProps(l, loc.g, R, crags, LIFT, U.noise); if (keep) kept.set(i, loc);
     if (l.planet === 'earth') { const p = earth(130, U); p.position.set(215, 175, -1500); loc.b.add(p); }
     else if (l.planet) { const p = new T.Mesh(new T.SphereGeometry(210, 64, 40), new T.MeshStandardMaterial({ map: planets[l.planet](), roughness: 1, fog: false, envMapIntensity: 0, emissive: 0xffffff, emissiveIntensity: .22 })); p.material.emissiveMap = p.material.map; p.position.set(250, 330, -1500); p.rotation.set(.3, 0, .35); loc.b.add(p);
       const q = new T.RingGeometry(270, 430, 128, 1), u = q.attributes.uv, v = q.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, .5, (Math.hypot(v.getX(i), v.getY(i)) - 270) / 160); const o = new T.Mesh(q, new T.MeshBasicMaterial({ map: planets.ring(), side: T.DoubleSide, transparent: true, opacity: .75, fog: false })); o.position.copy(p.position); o.rotation.set(1.25, .35, 0); loc.b.add(o); }

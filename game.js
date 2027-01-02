@@ -12,6 +12,8 @@ import { makeCar } from './car.js';
 import { makeLive } from './live.js';
 import { makeTags } from './tags.js';
 import { makeUnicycle, WHEEL, CRANK } from './unicycle.js';
+import { makeRides } from './rides.js';
+import { makePreview } from './preview.js';
 
 const CFG = {
   runSeconds: 80, fishSize: .8, school: 10, fishGap: .1, minRate: 7, burstSeconds: 3, // school: fish per rose, one every fishGap seconds; together they hit as hard as one fish of full mass
@@ -21,11 +23,12 @@ const CFG = {
   sway: 2.3,          // small fish come one by one and he rights himself in between: they tip him this much more, so a rose rocks him like one big fish
   grip: 4.6,          // how fast his shoes stop a sideways slide, 1/s
   walk: 2.2,          // steering speed across the bridge, m/s
-  foot: .84,          // on foot, once he has lost the unicycle: share of full speed
+  foot: .84,          // on foot, once he has lost what he rode: share of full speed
   back: .5,           // running back, share of full speed
   hop: 4.3,           // the player's own jump, m/s
   step: 9,            // arrow pressed towards the side he leans to: he gets a foot under himself and rights himself, rad/s2
   room: .5,           // bot: steps under himself only with this much plank left on that side, m
+  brace: .88, braceRoom: .5, // bot: how often it steers a little against the fish and punches it sees coming, and how far out (share of the width) it still dares to
   gaps: 1, gapMiss: .03, // gaps with missing planks per span (five spans), and how often the bot jumps too late
   getUp: 2,           // seconds he takes to get back on his feet
   carSpeed: 15, carThrow: 9, carSide: 4.4, // m/s: the car, how fast it throws him back, and how far sideways at most (this decides whether he stays on the bridge)
@@ -58,8 +61,8 @@ const GIFTS = {
   donut: { label: 'Donut', coins: 30, fish: 2, hooks: 1, shake: 1 },
   corgi: { label: 'Corgi', coins: 299, cars: 1 },
 }; for (const k in GIFTS) GIFTS[k].icon = k; GIFTS.doughnut = GIFTS.donut;
-const qs = new URLSearchParams(location.search), TEST = qs.has('test'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (qs.has('stream')) document.body.classList.add('stream'); if (qs.has('buttons')) document.body.classList.add('buttons'); // ?stream&buttons: the gift buttons stay on screen
+const qs = new URLSearchParams(location.search), TEST = qs.has('test'), PREVIEW = qs.has('preview'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (PREVIEW) document.body.classList.add('preview'); if (qs.has('stream')) document.body.classList.add('stream'); if (qs.has('buttons')) document.body.classList.add('buttons'); // ?stream&buttons: the gift buttons stay on screen
 const $ = id => document.getElementById(id), V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), rnd = (a, b) => a + Math.random() * (b - a), lerp = T.MathUtils.lerp, clamp = T.MathUtils.clamp, UP = V(0, 1, 0);
 
 const stage = $('stage'), r = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', canvas: $('c') });
@@ -91,6 +94,19 @@ const gait = w => { act.Run.setEffectiveWeight(w); act.Idle.setEffectiveWeight(1
 const setHips = (p, q) => { const par = B.Hips.parent; par.updateWorldMatrix(true, false); B.Hips.position.copy(par.worldToLocal(p.clone())); B.Hips.quaternion.copy(wq(par).invert().multiply(q)); };
 const aim = (n, c, dir, w = 1) => { const b = B[n]; b.updateWorldMatrix(true, true); const d = wp(B[c]).sub(wp(b)).normalize(), Q = new T.Quaternion().setFromUnitVectors(d, dir); if (w < 1) Q.slerp(new T.Quaternion(), 1 - w); const bq = wq(b); b.quaternion.copy(wq(b.parent).invert().multiply(Q).multiply(bq)); };
 const turn = (n, axis, a) => { const b = B[n]; b.updateWorldMatrix(true, false); const bq = wq(b); b.quaternion.copy(wq(b.parent).invert().multiply(new T.Quaternion().setFromAxisAngle(axis, a)).multiply(bq)); };
+
+// An elbow is a hinge. aim() only points a bone and leaves it twisted anyhow, so the sleeve wrings at the joint. elbow() turns the upper arm about its own length until
+// the crook of the arm faces the way the forearm is bent, and spreads the turn of the hand over the forearm. The bones keep their directions.
+const HINGE = Object.fromEntries([['Left', -1], ['Right', 1]].map(([n, sg]) => { const to = (b, x) => x.clone().applyQuaternion(wq(B[b]).invert()), axis = V(sg, 0, 0).cross(V(0, 0, -1)); return [n, { arm: to(n + 'Arm', axis), fore: to(n + 'ForeArm', axis), hand: to(n + 'Hand', axis), palm: to(n + 'Hand', V(0, -1, 0)) }]; })); // arms stretched out sideways, palms down: the forearms bend forwards
+const spin = (b, axis, from, want, k = 1) => { const u = from.clone().addScaledVector(axis, -from.dot(axis)), w = want.clone().addScaledVector(axis, -want.dot(axis)); if (u.lengthSq() < 1e-6 || w.lengthSq() < 1e-6) return 0; const an = Math.atan2(u.clone().cross(w).dot(axis), u.dot(w)) * k; b.quaternion.copy(wq(b.parent).invert().multiply(new T.Quaternion().setFromAxisAngle(axis, an)).multiply(wq(b))); return an; };
+function elbow(n) {
+  const A = B[n + 'Arm'], F = B[n + 'ForeArm'], P = B[n + 'Hand'], h = HINGE[n]; A.updateWorldMatrix(true, true); const pa = wp(A), pf = wp(F), u = pf.clone().sub(pa).normalize(), v = wp(P).sub(pf).normalize(), axis = u.clone().cross(v), bent = T.MathUtils.smoothstep(axis.length(), .08, .3); if (bent < .01) return;
+  const fq = wq(F), pq = wq(P); axis.normalize(); spin(A, u, h.arm.clone().applyQuaternion(wq(A)), axis, bent); A.updateWorldMatrix(false, true);
+  F.quaternion.copy(wq(A).invert().multiply(fq)); F.updateWorldMatrix(false, true); spin(F, v, h.fore.clone().applyQuaternion(wq(F)), axis, bent); F.updateWorldMatrix(false, true);
+  spin(F, v, h.hand.clone().applyQuaternion(wq(F).multiply(rest[n + 'Hand'])), h.hand.clone().applyQuaternion(pq), .5 * bent); F.updateWorldMatrix(false, true); P.quaternion.copy(wq(F).invert().multiply(pq)); P.updateWorldMatrix(false, true);
+}
+// fingers along dir, the palm towards palm
+function setHand(n, dir, palm) { aim(n + 'Hand', n + 'HandMiddle1', dir); const P = B[n + 'Hand']; P.updateWorldMatrix(true, false); spin(P, dir, HINGE[n].palm.clone().applyQuaternion(wq(P)), palm); P.updateWorldMatrix(false, true); }
 
 // ---------- ragdoll (Verlet points + rods) ----------
 const N = ['Hips', 'LeftUpLeg', 'RightUpLeg', 'LeftArm', 'RightArm', 'Neck', 'HeadTop_End', 'LeftForeArm', 'RightForeArm', 'LeftHand', 'RightHand', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot'], I = Object.fromEntries(N.map((n, i) => [n, i]));
@@ -174,6 +190,7 @@ function ragPose() {
   for (const k in rest) if (k !== 'Hips') B[k].quaternion.copy(rest[k]);
   const { p } = rag; setHips(p[0], basis(p).multiply(restBasisInv).multiply(hipT)); aim('Neck', 'HeadTop_End', dv.copy(p[6]).sub(p[5]).normalize().clone());
   for (const [a, b] of limbs) aim(a, b, p[I[b]].clone().sub(p[I[a]]).normalize());
+  for (const [n] of SIDES) elbow(n);
 }
 
 // soft dark spot under his feet, where the sun's shadow alone leaves him floating
@@ -183,10 +200,10 @@ const placeSpot = () => { spot.visible = !rag.on && !gapAt(H.z); spot.position.s
 const TOUCH = [['LeftHand', .04], ['RightHand', .04], ['LeftLeg', .07], ['RightLeg', .07], ['LeftFoot', .07], ['RightFoot', .07], ['LeftToeBase', .02], ['RightToeBase', .02]]; // joint and its height when it rests on the ground
 const H = { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, lean: V(), leanV: V(), head: V(), headV: V(), body: V(), bodyV: V(), flail: 0, yaw: 0, round: 0, dir: 1, y: 0, vy: 0, killer: '', hitAt: -9 };
 const queue = [], dq = []; let dt0 = 0; let qn = 0, qt = 0, rate = CFG.minRate, slow = 1, now = 0;
-const hot = window.claude?.hot; H.round = (+(qs.get('round') || hot?.data?.round || 1) - 1) || 0; hot?.snapshot?.(() => ({ round: H.round + 1 }));
+const hot = window.claude?.hot; H.round = clamp(Math.floor(+(qs.get('round') || hot?.data?.round || 1)) - 1 || 0, 0, LOCATIONS.length - 1); hot?.snapshot?.(() => ({ round: H.round + 1 }));
 
-// every round starts on the unicycle; once he has come off it he goes on by foot
-const riding = () => mono.st === 'ride', animate = (dt, w) => riding() ? ridePose(dt) : runPose(dt, w);
+// every run starts on something with wheels; once he has come off it he goes on by foot to the next gate, where something else is waiting for him
+const riding = () => mono.st === 'ride', animate = (dt, w) => { if (!riding()) return runPose(dt, w); mono.key === 'unicycle' ? ridePose(dt) : drivePose(dt); if (mount.t < mount.len) mountPose(dt); };
 // w: 0 stands, 1 runs
 function runPose(dt, w) {
   gait(w); act.Run.timeScale = 1.08 * lerp(1, CFG.foot, .8); mix.update(dt); src.updateMatrixWorld(true);
@@ -204,12 +221,14 @@ function runPose(dt, w) {
       aim(fl[0] + 'UpLeg', fl[0] + 'Leg', a(fl[1] * .06, -.22 - .75 * dn, -1), j); aim(fl[0] + 'Leg', fl[0] + 'Foot', a(0, -1, .55 * up - .3 * (1 - up)), j); aim(bl[0] + 'UpLeg', bl[0] + 'Leg', a(bl[1] * .08, -.75, .75 - .5 * dn), j); aim(bl[0] + 'Leg', bl[0] + 'Foot', a(0, -.45 - .3 * dn, 1), j);
       aim(bl[0] + 'Arm', bl[0] + 'ForeArm', a(bl[1] * .25, -.45, -.9), j); aim(bl[0] + 'ForeArm', bl[0] + 'Hand', a(-bl[1] * .2, .75, -.7), j); aim(fl[0] + 'Arm', fl[0] + 'ForeArm', a(fl[1] * .4, -.6, .8), j); aim(fl[0] + 'ForeArm', fl[0] + 'Hand', a(fl[1] * .1, -.75, -.35), j); } }
   const f = clamp(H.flail, 0, 1) * (1 - j); if (f > .02) { const a = now * 13; for (const [n, sg, ph] of [['Left', -1, 0], ['Right', 1, 2.3]]) { const c = Math.cos(a + ph), q = Math.sin(a + ph); aim(n + 'Arm', n + 'ForeArm', V(sg * .9, c * .85, q * .75).applyQuaternion(yq).normalize(), f); aim(n + 'ForeArm', n + 'Hand', V(sg * .5, c * .9 + .25, q * .9).applyQuaternion(yq).normalize(), f * .8); } }
+  if (f > .02 || j > .02) for (const [n] of SIDES) elbow(n);
 }
 // ---------- the unicycle ----------
 // a leg or an arm: two bones of fixed length reach for a point, the knee or elbow bends towards pole
 const ik = (a, b, c, to, pole, w = 1) => { const A = wp(B[a]), M1 = wp(B[b]), l1 = A.distanceTo(M1), l2 = M1.distanceTo(wp(B[c])), d = to.clone().sub(A), L = clamp(d.length(), Math.abs(l1 - l2) + .02, l1 + l2 - .002); d.normalize(); const k = (l1 * l1 + L * L - l2 * l2) / (2 * l1 * L), side = pole.clone().addScaledVector(d, -pole.dot(d)).normalize(), knee = A.clone().addScaledVector(d, l1 * k).addScaledVector(side, l1 * Math.sqrt(Math.max(0, 1 - k * k))), end = A.clone().addScaledVector(d, L); aim(a, b, knee.sub(A).normalize(), w); aim(b, c, end.sub(wp(B[b])).normalize(), w); };
 const SIDES = [['Left', -1], ['Right', 1]], hipUp = hipP.y - wp(B.LeftUpLeg).y, legLen = wp(B.LeftUpLeg).distanceTo(wp(B.LeftLeg)) + wp(B.LeftLeg).distanceTo(wp(B.LeftFoot)), ankleUp = wp(B.LeftFoot).y;
-const mono = { ...makeUnicycle(WHEEL - CRANK + ankleUp + legLen * .96 + hipUp - .10), st: 'ride', p: V(), v: V(), w: V(), side: 1, off: 0, acc: 0, sp0: 0, a: 0, clankAt: -9 }; s.add(mono.o);
+// st: 'ride' he rides it, 'wait' it stands at a gate, 'held' it falls with him, 'loose' it tumbles on its own. mono: the one he rides or rode last
+const rides = [makeUnicycle(WHEEL - CRANK + ankleUp + legLen * .96 + hipUp - .10), ...makeRides(legLen + ankleUp)].map(r1 => ({ ...r1, st: 'wait', z: 9, p: V(), v: V(), w: V(), side: 1, off: 0, acc: 0, sp0: 0, a: 0, clankAt: -9 })); for (const q of rides) { q.o.visible = false; s.add(q.o); } let mono = rides[0];
 const X1 = V(1, 0, 0);
 function ridePose(dt) { // he sits above the wheel, pedals and balances with his arms
   gait(0); mix.update(dt); src.updateMatrixWorld(true); for (const k of names) B[k].quaternion.copy(SB[k].quaternion);
@@ -232,18 +251,66 @@ function ridePose(dt) { // he sits above the wheel, pedals and balances with his
     if (f > .02) { aim(n + 'Arm', n + 'ForeArm', a(sg * .9, c * .85, q * .75), f); aim(n + 'ForeArm', n + 'Hand', a(sg * .5, c * .9 + .25, q * .9), f * .8); }
     if (i && j > .02 && !fin) ik(n + 'Arm', n + 'ForeArm', n + 'Hand', at(.02, mono.seat + .05, -.20), a(.8, -.3, .6), j); // in a hop he holds the saddle, or it would stay on the ground
     if (joy > .01) { aim(n + 'Arm', n + 'ForeArm', a(sg * .5, 1, -.1 + .1 * Math.sin(now * 9 + i)), joy); aim(n + 'ForeArm', n + 'Hand', a(-sg * .05 + .15 * Math.sin(now * 9), 1, -.1), joy); }
+    elbow(n);
   });
 }
-// the unicycle on its own: a stiff body that bounces off the planks on its wheel, saddle and pedals
-const COM = V(0, .50, 0), SPIN = .11, bq = new T.Quaternion();
+const CURL = new T.Quaternion().setFromAxisAngle(X1, 1.05), FINGERS = Object.fromEntries(SIDES.map(([n]) => [n, Object.keys(B).filter(k => new RegExp(`^${n}Hand(Index|Middle|Ring|Pinky)[123]$`).test(k)).map(k => B[k])])); // fingers closed round a handlebar
+// everything else: he stands on it, or sits on the bicycle, and holds the handlebar if there is one
+function drivePose(dt) {
+  gait(0); mix.update(dt); src.updateMatrixWorld(true); for (const k of names) B[k].quaternion.copy(SB[k].quaternion);
+  const Q = mono, ss = T.MathUtils.smoothstep, fin = H.st === 'finish', j = clamp(H.y * 5, 0, 1), f = clamp(H.flail, 0, 1) * (1 - j) * (fin ? 0 : 1), go = clamp(Math.abs(H.sp) / 5, 0, 1), joy = fin ? ss(H.t, 1.35, 1.75) : 0; m.position.set(H.x + deckX(H.z), deckY(H.z) + H.y, H.z); m.updateMatrixWorld(true);
+  if (dt > 0) { Q.acc = lerp(Q.acc, clamp((H.sp - Q.sp0) / dt, -14, 14), 1 - Math.exp(-7 * dt)); Q.sp0 = H.sp; } for (const [w, r1] of Q.wheels) w.rotation.x -= H.sp / r1 * dt; if (Q.crank) Q.a += H.sp / .33 / Q.gear * (1 - j) * dt;
+  const ca = Q.a, beat = Q.crank ? Math.sin(ca) * go * (1 - j) : 0, wob = Math.sin(now * 2.1) * .02 + beat * .015, curve = clamp(-H.vx * .10, -.22, .22), roll = Q.flat ? 0 : curve + wob, hopTip = j * clamp(H.vy * .05, -.14, .2);
+  const yq = new T.Quaternion().setFromAxisAngle(UP, H.yaw), la = Math.hypot(H.lean.x, H.lean.z); if (la > 1e-3) yq.premultiply(new T.Quaternion().setFromAxisAngle(V(H.lean.z / la, 0, -H.lean.x / la), la));
+  const slope = Q.long ? Math.atan2(deckY(H.z - Q.long) - deckY(H.z + Q.long), 2 * Q.long) * Math.cos(H.yaw) * (1 - j) : 0, tip = Q.long ? 0 : .02 + .05 * go * Math.sign(H.sp) + Q.acc * .014, o = Q.o; // two wheels one behind the other follow the planks, the others tilt forward to go faster
+  o.position.copy(m.position); o.quaternion.copy(yq).multiply(new T.Quaternion().setFromEuler(new T.Euler(slope + hopTip - tip, 0, roll))); if (Q.steer) Q.steer.rotation.y = clamp(-H.vx * .09 + Math.sin(now * 2.7) * .02, -.3, .3) * (1 - j); if (Q.crank) { Q.crank.rotation.x = -ca; for (const p of Q.pedals) p.rotation.x = ca; } o.updateMatrixWorld(true);
+  const a = (x, y, z) => V(x, y, z).applyQuaternion(o.quaternion).normalize(), at = (x, y, z) => V(x, y, z).applyMatrix4(o.matrixWorld), bob = Q.sit ? 0 : (.006 * Math.sin(now * 9) * go + .07 * j * (H.vy < 0 ? 1 : .5)), pitch = Q.pitch * (1 - .8 * joy) + Q.acc * .012 - slope * .6 + .15 * j;
+  const hip = Q.sit ? at(beat * -.01, Q.sit[0] + .05 * j, Q.sit[1]) : at(0, Q.hip[0] + ankleUp + legLen * Q.bend + hipUp - bob, Q.hip[1]); setHips(hip, o.quaternion.clone().multiply(new T.Quaternion().setFromAxisAngle(X1, -pitch * .55)).multiply(hipT)); m.updateMatrixWorld(true);
+  turn('Spine', a(1, 0, 0), -pitch * .45); turn('Spine', a(0, 0, 1), Q.flat ? curve * 1.2 + wob : -(curve + wob) * .9); turn('Neck', a(1, 0, 0), pitch * .7); if (Q.toes && Q.long) { turn('Spine', UP, -.14); turn('Neck', UP, .14); }
+  turn('Spine', V(0, 0, 1), H.body.x); turn('Spine', X1, H.body.z); turn('Spine1', UP, H.body.y); turn('Neck', V(0, 0, 1), H.head.x * .5); turn('Head', V(0, 0, 1), H.head.x * .5); turn('Head', X1, H.head.z); turn('Head', UP, H.head.y);
+  SIDES.forEach(([n, sg], i) => {
+    if (Q.pedals) { const foot = wp(Q.pedals[i]).addScaledVector(a(0, 0, 1), .07).addScaledVector(a(0, 1, 0), ankleUp * .95), toe = a(sg * .06, -.28 - .16 * Math.sin(ca + (i ? 0 : Math.PI)) * go, -1); if (f > .02) { foot.lerp(at(sg * (.42 + .08 * Math.sin(now * 13 + i * 2)), .32 + .1 * Math.sin(now * 11 + i * 2.5), -.05), f * .8); toe.lerp(a(sg * .6, .1, -1), f); } ik(n + 'UpLeg', n + 'Leg', n + 'Foot', foot, a(sg * .14, .25, -1)); aim(n + 'Foot', n + 'ToeBase', toe.normalize()); }
+    else { const q = Q.feet[i], t = Q.toes[i]; ik(n + 'UpLeg', n + 'Leg', n + 'Foot', at(q.x - Math.sin(t) * .06, q.y + ankleUp, q.z + .07), a(sg * .22 + Math.sin(t) * .5, .1, -1)); aim(n + 'Foot', n + 'ToeBase', a(Math.sin(t), -.42, -Math.cos(t))); }
+    const c = Math.cos(now * 13 + i * 2.3), q = Math.sin(now * 13 + i * 2.3);
+    if (Q.grips) { const g = Q.grips[i].clone(); if (Q.steer) { g.z -= Q.steer.position.z; g.applyMatrix4(Q.steer.matrixWorld); } else g.applyMatrix4(o.matrixWorld); ik(n + 'Arm', n + 'ForeArm', n + 'Hand', g.addScaledVector(a(0, .35, 1), .075), a(sg * .8, -.9, .5)); setHand(n, a(-sg * .1, -.35, -1).clone(), a(0, -1, .35)); if (joy < .5) for (const b of FINGERS[n]) b.quaternion.multiply(CURL); }
+    else { const up = sg * ((curve + wob) * 1.8 + H.lean.x * 1.5) + .05 * Math.sin(now * 2.3 + i * 2.2) - .95 + .5 * j; aim(n + 'Arm', n + 'ForeArm', a(sg * .75, up, -.1)); aim(n + 'ForeArm', n + 'Hand', a(sg * .55, up + .15, -.5)); aim(n + 'Hand', n + 'HandMiddle1', a(sg * .6, up * .6, -.5), .7); }
+    const w = Q.grips ? (i ? f : clamp(f * 2 - 1.1, 0, 1)) : f; if (w > .02) { aim(n + 'Arm', n + 'ForeArm', a(sg * .9, c * .85, q * .75), w); aim(n + 'ForeArm', n + 'Hand', a(sg * .5, c * .9 + .25, q * .9), w * .9); } // one hand lets go first
+    if (joy > .01) { aim(n + 'Arm', n + 'ForeArm', a(sg * .5, 1, -.1 + .1 * Math.sin(now * 9 + i)), joy); aim(n + 'ForeArm', n + 'Hand', a(-sg * .05 + .15 * Math.sin(now * 9), 1, -.1), joy); }
+    elbow(n);
+  });
+}
+// ---------- something new to ride at every gate ----------
+const mount = { t: 9, len: .42, q: {}, p: V(), h: new T.Quaternion(), z: 0 };
+function dealRides(want = []) { // a new order every run, never the same one first twice in a row
+  const first = mono, l = [...rides]; do { for (let i = l.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [l[i], l[j]] = [l[j], l[i]]; } } while (l[0] === first && !want.length); want.forEach((k, i) => { const j = l.findIndex(q => q.key === k); [l[i], l[j]] = [l[j], l[i]]; });
+  l.forEach((q, i) => { q.st = i ? 'wait' : 'ride'; q.z = GATES[i].z; q.acc = q.sp0 = q.a = 0; q.o.visible = !i; q.o.quaternion.identity(); if (q.steer) q.steer.rotation.y = 0; }); mono = l[0]; mount.t = 9;
+}
+const beacon = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 64; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 64); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,.75)'); x.fillStyle = g; x.fillRect(0, 0, 4, 64); const o = new T.Group(), M1 = (o1 = {}) => new T.MeshBasicMaterial({ color: 0xffd23f, transparent: true, depthWrite: false, side: T.DoubleSide, fog: false, ...o1 });
+  o.add(new T.Mesh(new T.RingGeometry(.56, .64, 48).rotateX(-Math.PI / 2), M1({ opacity: .95 })), new T.Mesh(new T.CylinderGeometry(.6, .6, 1.1, 40, 1, true).translate(0, .55, 0), M1({ map: new T.CanvasTexture(c), opacity: .6 }))); o.visible = false; s.add(o); return o; })(); // a ring of light round the one that waits next
+function stepRides() {
+  let next = null; for (const q of rides) if (q.st === 'wait') { const d = H.z - q.z; q.o.visible = d > -7 && d < 130; q.o.position.set(deckX(q.z), deckY(q.z), q.z); if (d > -7 && (!next || q.z > next.z)) next = q; }
+  beacon.visible = !!next?.o.visible; if (beacon.visible) { beacon.position.copy(next.o.position).y += .04; beacon.scale.setScalar(1 + .05 * Math.sin(now * 5)); }
+  if (next && H.st === 'run' && !rag.on && H.z < next.z + .15 && H.z > next.z - 3) take(next);
+}
+function take(q) { // he hops over onto the new one, the old one rolls off the bridge
+  m.updateMatrixWorld(true); for (const k in rest) mount.q[k] = B[k].quaternion.clone(); mount.p.copy(wp(B.Hips)).sub(m.position); mount.h.copy(wq(B.Hips)); mount.t = 0; mount.z = q.z;
+  if (riding()) throwMono(V(0, .5, -H.sp * .45), V(-1, 0, 0)); mono = q; q.st = 'ride'; q.acc = 0; q.sp0 = H.sp; q.o.visible = true; if (H.y <= 0) { H.vy = 2.9 * Math.sqrt(grav); H.y = .01; } sfx('bell');
+}
+function mountPose(dt) {
+  mount.t += dt; const e = T.MathUtils.smoothstep(mount.t, 0, mount.len); for (const k in mount.q) if (k !== 'Hips') B[k].quaternion.slerpQuaternions(mount.q[k], B[k].quaternion.clone(), e);
+  const p = mount.p.clone().add(m.position).lerp(wp(B.Hips), e), h = mount.h.clone().slerp(wq(B.Hips), e); setHips(p, h); m.updateMatrixWorld(true);
+  const z = lerp(mount.z, H.z, e), o = mono.o; o.position.lerp(V(deckX(z), deckY(z), z), 1 - e); o.updateMatrixWorld(true); // it stands still and then rolls off under him
+}
+// what he rode, on its own: a stiff body that bounces off the planks on its wheels, saddle and handlebar
+const bq = new T.Quaternion();
 // he does not let go of the saddle: it turns and falls with his hips until he hits something
 function gripMono() { mono.st = 'held'; const q = wq(B.Hips).invert(); mono.hq = q.clone().multiply(mono.o.quaternion); mono.hp = mono.o.position.clone().sub(wp(B.Hips)).applyQuaternion(q); }
 function holdMono() { if (mono.st !== 'held') return; if (H.st === 'down' && H.t > .9) return dropMono(); const q = wq(B.Hips); mono.o.quaternion.copy(q).multiply(mono.hq); mono.o.position.copy(mono.hp).applyQuaternion(q).add(rag.p[0]); mono.o.updateMatrixWorld(true); }
 function dropMono() { if (mono.st === 'held') throwMono(V().copy(rag.p[0]).sub(rag.o[0]).multiplyScalar(120), V(rnd(-2, 2), 0, rnd(-2, 2))); }
-function throwMono(vel, spin) { if (mono.st === 'loose') return; mono.st = 'loose'; mono.off = now; mono.p.copy(COM).applyMatrix4(mono.o.matrixWorld); mono.v.copy(vel).multiplyScalar(.8).add(V(rnd(-.5, .5), rnd(.2, .9), rnd(-.3, .3))); mono.w.copy(spin).multiplyScalar(.5).add(V(rnd(-1, 1), rnd(-1.5, 1.5), (Math.random() < .5 ? -1 : 1) * rnd(1, 2.5)));
+function throwMono(vel, spin) { if (mono.st === 'loose') return; mono.st = 'loose'; mono.off = now; mono.p.copy(mono.com).applyMatrix4(mono.o.matrixWorld); mono.v.copy(vel).multiplyScalar(.8).add(V(rnd(-.5, .5), rnd(.2, .9), rnd(-.3, .3))); mono.w.copy(spin).multiplyScalar(.5).add(V(rnd(-1, 1), rnd(-1.5, 1.5), (Math.random() < .5 ? -1 : 1) * rnd(1, 2.5)));
   const x = mono.p.x - deckX(mono.p.z); mono.side = Math.abs(x) > .25 ? Math.sign(x) : Math.random() < .5 ? -1 : 1; mono.v.x = mono.side * Math.max(rnd(1.6, 2.4), mono.v.x * mono.side); mono.w.z = -mono.side * Math.abs(mono.w.z); } // it goes over the nearer edge
-function stepMono(dt) {
-  if (mono.st !== 'loose') return; const { p, v, w, o } = mono, n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
+function stepMono(mono, dt) {
+  if (mono.st !== 'loose') return; const { p, v, w, o, com: COM, spin: SPIN } = mono, n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
   for (let k = 0; k < n; k++) {
     v.y -= 11 * grav * h; p.addScaledVector(v, h); const wl = w.length(); if (wl > 1e-4) o.quaternion.premultiply(bq.setFromAxisAngle(V().copy(w).divideScalar(wl), wl * h)).normalize(); let low = 0, touch = 0;
     for (const c of mono.hull) { const r = c.clone().sub(COM).applyQuaternion(o.quaternion), q = r.clone().add(p), g = deckY(q.z), deep = g + .02 - q.y; if (deep < 0 || deep > .35 || (q.z < 0 && q.z > -LEN && (gapAt(q.z) || Math.abs(q.x - deckX(q.z)) > CFG.deck * wide(q.z)))) continue; low = Math.max(low, deep); touch++;
@@ -252,7 +319,7 @@ function stepMono(dt) {
     if (touch && p.z < 0 && p.z > -LEN) v.x += mono.side * 9 * h; // and does not stay on the planks
     p.y += low * .4; w.multiplyScalar(Math.exp(-(touch ? 2.5 : .2) * h)); w.clampLength(0, 14); if (touch) v.multiplyScalar(Math.exp(-.8 * h));
   }
-  mono.wheel.rotation.x -= 22 * Math.exp((mono.off - now) * .6) * dt; o.position.copy(COM).applyQuaternion(o.quaternion).negate().add(p); o.visible = p.y > deckY(p.z) - 90;
+  for (const [q] of mono.wheels) q.rotation.x -= 22 * Math.exp((mono.off - now) * .6) * dt; o.position.copy(COM).applyQuaternion(o.quaternion).negate().add(p); o.visible = p.y > deckY(p.z) - 90;
 }
 const headPos = () => rag.on ? rag.p[6].clone().lerp(rag.p[5], .35) : wp(B.Head).add(V(0, .1, 0));
 
@@ -292,10 +359,10 @@ function getUp(dt) {
   if (t >= 1) { H.from = null; H.st = 'run'; H.yaw = 0; }
 }
 
-function restart(next) {
+function restart(next, want) {
   layGaps(CFG.gaps);
-  if (next !== undefined) { H.round = next % LOCATIONS.length; const l = setLocation(H.round); polish(); grav = l.gravity; stage.style.setProperty('--c', l.css); }
-  rag.on = false; Object.assign(H, { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, flail: 0, yaw: 0, y: 0, vy: 0, hitAt: -9, from: null, won: false }); for (const k of ['head', 'headV', 'body', 'bodyV', 'lean', 'leanV']) H[k].set(0, 0, 0); camCut = true; $('fade').style.opacity = 0; for (const f of fish) { f.st = 0; f.o.visible = false; } for (const f of hooks) { f.st = 0; f.o.visible = false; } car.st = 0; car.o.visible = false; mono.st = 'ride'; mono.o.visible = true; mono.acc = mono.sp0 = mono.a = 0;
+  if (next !== undefined) { H.round = next % LOCATIONS.length; const l = setLocation(H.round, PREVIEW); polish(); grav = l.gravity; stage.style.setProperty('--c', l.css); }
+  rag.on = false; Object.assign(H, { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, flail: 0, yaw: 0, y: 0, vy: 0, hitAt: -9, from: null, won: false }); for (const k of ['head', 'headV', 'body', 'bodyV', 'lean', 'leanV']) H[k].set(0, 0, 0); camCut = true; $('fade').style.opacity = 0; for (const f of fish) { f.st = 0; f.o.visible = false; } for (const f of hooks) { f.st = 0; f.o.visible = false; } car.st = 0; car.o.visible = false; dealRides(want);
   tags.clear(); tense = false; $('hud').classList.remove('tense'); msg('', ''); $('msg').className = '';
 }
 function msg(a, b, c = '') { $('mt').textContent = a; $('ms').textContent = b; $('msg').className = 'on ' + c; }
@@ -404,7 +471,7 @@ function stepShield(dt) { // only counts down while he can use it
   bubble.visible = u.k.value > .01; if (bubble.visible) { bubble.position.copy(wp(B.Hips)).y += .12; bubble.scale.set(.78, 1.16, .78).multiplyScalar(1 + shieldHit * .05); }
 }
 // ---------- a car comes the other way ----------
-const carQ = [], car = { ...makeCar(), st: 0, t: 0, z: 0, x: 0, y: 0, k: 1, v: 0, vx: 0, vy: 0, side: 1, user: '', hit: false }; car.o.visible = false; s.add(car.o); const polish = () => { for (const [a, k] of [...car.shiny, ...mono.shiny]) { a.envMap = s.environment; a.envMapIntensity = k; } }; // the sky of this location in the paint
+const carQ = [], car = { ...makeCar(), st: 0, t: 0, z: 0, x: 0, y: 0, k: 1, v: 0, vx: 0, vy: 0, side: 1, user: '', hit: false }; car.o.visible = false; s.add(car.o); const polish = () => { for (const [a, k] of [...car.shiny, ...rides.flatMap(q => q.shiny)]) { a.envMap = s.environment; a.envMapIntensity = k; } }; // the sky of this location in the paint
 function stepCar(dt) {
   if (!car.st) { const joy = H.st === 'finish' && H.t > 1.8 && H.t < CFG.joy - 2 || atGoal() && H.st === 'run'; if (!carQ.length || !joy && (H.st !== 'run' && H.st !== 'up' || H.st === 'run' && H.t < 1.2 || H.z < -LEN + 12)) return; Object.assign(car, { st: 1, t: 0, t0: now, z: joy ? H.z - 26 : Math.max(H.z - 42, -LEN - 4), x: 0, y: 0, v: CFG.carSpeed, vx: 0, vy: 0, user: carQ.shift(), hit: false }); car.k = wide(car.z < -LEN ? -LEN + 1 : car.z) * .98; car.o.rotation.set(0, 0, 0); car.o.visible = true; polish(); sfx('horn'); { const P = V(), t0 = car.t0; tags.add(car.user, () => car.st && car.t0 === t0 ? P.copy(car.o.position).setY(car.o.position.y + 1.75 * car.k) : null, { size: .42, far: 4, hold: .4 }); } }
   car.t += dt; const nose = 1.65 * car.k;
@@ -432,7 +499,7 @@ function stepConfetti(dt) { if (!conf.visible) return; let on = false; cf.forEac
 
 // ---------- gifts API: window.gift({user, gift:'rose', count}) ----------
 const PLAYERS = ['Kate', 'Max_88', 'Luna', 'Oleh', 'Mia.star', 'DonutKing', 'Sofi', 'Big Tom', 'Zoe', 'Artem']; // made-up viewers for the test buttons
-const ICON = giftIcons(), live = window.live = makeLive({ gifts: GIFTS, icon: k => ICON[k], likesPerGust: CFG.likesPerGust, bigGift: CFG.bigGift, store: !!qs.get('ws') || qs.has('live') && qs.get('live') !== 'test', on: {
+const ICON = giftIcons(), live = window.live = makeLive({ gifts: GIFTS, icon: k => ICON[k], likesPerGust: CFG.likesPerGust, bigGift: CFG.bigGift, store: !PREVIEW && (!!qs.get('ws') || qs.has('live') && qs.get('live') !== 'test'), on: {
   gift(user, G, n) {
     if (CFG.rude) rude(G.icon);
     if (G.cars) for (let i = 0; i < n * G.cars && carQ.length < 10; i++) carQ.push(user); if (G.hooks) dq.push({ user, n: Math.min(n * G.hooks, 50) }); if (G.shake) { shakeLeft = Math.min(15, Math.max(0, shakeLeft) + n * G.shake * CFG.shakeTime); shaker = user; const P = V(), end = now + CFG.shakeTime; tags.add(user, () => now < end && H.st !== 'swap' ? P.copy(headPos()).setY(headPos().y + .55) : null, { size: .25, hold: .3 }); }
@@ -449,7 +516,7 @@ if (qs.get('ws')) { const go = () => { const w = new WebSocket(qs.get('ws')); w.
 // ---------- controls: the player or the autopilot fills in the same three values ----------
 // ctl.x: -1 left .. 1 right, ctl.y: 1 run forward .. -1 back, ctl.jump: true once
 const ctl = { x: 0, y: 0, jump: false }, keys = new Set(), stick = { id: null, x0: 0, y0: 0, x: 0, y: 0, t: 0, moved: false };
-let autopilot = qs.has('stream') || (TEST && !qs.has('manual'));
+let autopilot = PREVIEW || qs.has('stream') || (TEST && !qs.has('manual'));
 const KEY = { ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r' };
 addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; if (KEY[e.code]) { keys.add(e.code); e.preventDefault(); } else if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { if (!e.repeat) ctl.jump = true; e.preventDefault(); } });
 addEventListener('keyup', e => keys.delete(e.code)); const letGo = () => { keys.clear(); stick.id = null; stick.x = stick.y = 0; $('stick').className = ''; }; addEventListener('blur', letGo); document.addEventListener('visibilitychange', () => document.hidden && letGo());
@@ -461,6 +528,8 @@ addEventListener('keyup', e => keys.delete(e.code)); const letGo = () => { keys.
 // as seems right, lets go, looks what came of it, corrects again. It notices a blow late, flinches from what flies at it, gets nervous after a blow and over the last
 // metres, takes another line when bored, stops to read the chat, wiggles and hops for fun.
 const press = { l: 0, r: 0, f: 1, b: 0 }, mind = { think: 0, seen: -9, ready: 0, wrong: 0, careful: true, lane: 0, laneAt: 0, rest: 0, restAt: 0, hopAt: 0, hops: 0, wake: 0, st: '', key: 0, until: 0, next: 0, nerve: 0, tapAt: 0, tap: 1, idle: 0, idleAt: 0, saw: 0, flinch: 0, brake: 0, seq: [], gap: .1, move: false };
+// the side the next blow comes from: -1 left, 1 right, 0 nothing in sight
+function threat() { const g = hooks.find(f => f.st === 1); if (g) return -g.push; let n = 0; for (const f of fish) if (f.st === 1 && f.t > 0) n += Math.sign(f.off.x); return Math.sign(n); }
 function bot() {
   const M = mind, w = wide(H.z), some = p => Math.random() < p; ctl.jump = false;
   if (M.think > now + 2 || H.st !== M.st && H.st === 'run' && H.t < .1 && H.z > -.5) { // a new run: a moment before the finger finds the key
@@ -468,12 +537,13 @@ function bot() {
     if (some(.4)) { const d = some(.5) ? 1 : -1; for (let i = 0, n = 2 + Math.random() * 3 | 0; i < n; i++) M.seq.push([i % 2 ? -d : d, rnd(.07, .13), rnd(.05, .12)]); M.next = now + rnd(.1, .5); } // tries the keys: left, right, left
   }
   if (H.st === 'up' && M.st !== 'up') { M.wake = now + rnd(.3, 1.1); M.nerve = 1; M.seq = []; } M.st = H.st; // picks himself up first
-  if (H.last !== M.seen) { if (H.last - M.seen > .6) { M.ready = H.last + .16 + .3 * Math.random() ** 2 + (now < M.idle ? .25 : 0); M.wrong = some(.12) ? M.ready + rnd(.1, .22) : 0; M.careful = some(.75); M.idle = 0; M.seq = []; } M.seen = H.last; M.nerve = 1; } // only the first blow of a series surprises him
+  if (H.last !== M.seen) { if (H.last - M.seen > .6) { M.ready = H.last + .16 + .3 * Math.random() ** 2 + (now < M.idle ? .25 : 0); if (M.saw && M.brace) M.ready = H.last + rnd(.02, .14); M.wrong = !(M.saw && M.brace) && some(.12) ? M.ready + rnd(.1, .22) : 0; M.careful = some(.75); M.idle = 0; M.seq = []; } M.seen = H.last; M.nerve = 1; } // only the first blow of a series surprises him
   const left = LEN + H.z, final = left < CFG.lastMetres && left > 0; M.nerve = Math.max(final ? .45 : 0, M.nerve - (now - (M.was ?? now)) * .3); M.was = now;
   if (M.key && now >= M.until) { M.key = 0; M.next = now + (gusts.t > 0 ? rnd(.03, .12) : M.seq.length ? M.gap : rnd(.12, .42) * (1 - .5 * M.nerve)); } // lets go and looks where that took him
   if (now >= M.think) {
     M.think = now + rnd(.05, .14); const L = H.lean.x + H.leanV.x * .12, tip = Math.hypot(H.lean.x, H.lean.z), calmNow = tip < .12 && now - H.last > 1.5 && U.shake.value < .1 && gusts.t <= 0;
     const stop = H.x + H.vx / CFG.grip, room = CFG.edge * w - Math.abs(stop), near = room < .16 * w; // where he will come to rest
+    const ahead = rides.some(q => q.st === 'wait' && H.z - q.z > 0 && H.z - q.z < 9); if (ahead) { M.lane = 0; M.laneAt = now + .5; } // lines up with what waits at the gate
     if (now > M.laneAt) { const wild = calmNow && !final && some(.3); M.lane = rnd(-1, 1) * (wild ? .46 : .3) * w * (1 - .6 * M.nerve); M.laneAt = now + (wild ? rnd(.7, 1.8) : rnd(1.5, 5)); M.move = true; } // rides a little left, a little right
     if (now > M.restAt) { M.rest = now + rnd(.1, .45); M.restAt = now + rnd(4, 12); } if (now > M.idleAt) { if (calmNow && !final && !near) M.idle = now + rnd(.7, 1.9); M.idleAt = now + rnd(28, 70); }
     if (now >= M.ready) {
@@ -484,8 +554,9 @@ function bot() {
           if (Math.abs(off) > lazy || near) { const back = -Math.sign(near ? stop : off); M.key = back * (now < M.wrong && room > .25 ? -1 : 1); M.until = now + clamp(Math.abs(off) / CFG.walk * rnd(.65, 1.3 + .25 * M.nerve), .05, .5); if (windy) { M.until = now + rnd(.25, .5); } } // too short or too long, never exact
           else M.next = now + rnd(.05, .2);
         } }
-      // sees a gift coming: ducks aside, brakes or does not care
-      const sees = fish.some(f => f.st === 1 && f.t > 0) || hooks.some(f => f.st === 1); if (sees && !M.saw && calmNow) { const q = Math.random(), f = fish.find(f => f.st === 1 && f.t > 0), d = f ? -Math.sign(f.off.x) || 1 : some(.5) ? 1 : -1; if (q < .35 && Math.abs(stop + d * .3) < .5 * w) { M.seq = []; M.key = d; M.until = now + rnd(.08, .18); } else if (q < .65) M.brake = now + rnd(.2, .6); } M.saw = sees;
+      // sees fish or a glove coming: steers a little towards it, against the blow. Not when that side has no planks left, and sometimes too late
+      const from = threat(); if (from && !M.saw) { M.braceAt = now + rnd(.05, .2); M.brace = some(CFG.brace); if (M.brace) M.idle = M.rest = 0; if (calmNow && some(.15)) M.brake = now + rnd(.2, .5); } M.saw = from;
+      if (from && M.brace && now >= M.braceAt && !(M.key && M.key === from) && Math.abs(L) < .3 && stop * from < CFG.braceRoom * w - .1) { M.seq = []; M.key = from; M.until = now + rnd(.1, .22); M.braceAt = M.until + rnd(.03, .14); }
       // forward: held down while all is well, in taps when he is nervous
       if (now > M.tapAt) { M.tap = M.tap && M.nerve > .3 && !final && some(.55 * M.nerve) ? 0 : 1; M.tapAt = now + (M.tap ? rnd(.25, .8) : rnd(.08, .25)); }
       const shaky = M.careful && tip > .34 || room < .04; press.f = shaky || now < M.wake || now < M.brake || now < M.idle || now < M.rest && calmNow || !M.tap ? 0 : 1; press.b = shaky && H.lean.z < -.3 ? 1 : 0;
@@ -530,7 +601,7 @@ function camera(dt) {
 
 // ---------- update ----------
 function update(real) {
-  slow = zoomT > 0 && !rag.on && H.st !== 'fall' ? Math.max(.3, slow - real * 5) : Math.min(1, slow + real * (H.st === 'fall' ? .5 : 2)); const dt = real * slow; now += dt; H.t += dt; U.t.value = now; U.pz.value = H.z; U.hit.value = Math.max(0, U.hit.value - dt * 1.6); stepShake(dt); stepCar(dt); stepMono(dt); stepConfetti(dt); stepWind(dt); stepShield(dt);
+  slow = zoomT > 0 && !rag.on && H.st !== 'fall' ? Math.max(.3, slow - real * 5) : Math.min(1, slow + real * (H.st === 'fall' ? .5 : 2)); const dt = real * slow; now += dt; H.t += dt; U.t.value = now; U.pz.value = H.z; U.hit.value = Math.max(0, U.hit.value - dt * 1.6); stepShake(dt); stepCar(dt); for (const q of rides) stepMono(q, dt); stepConfetti(dt); stepWind(dt); stepShield(dt);
   const playing = !(H.st === 'finish' && (H.t < 1.8 || H.t > CFG.joy - .8)) && H.st !== 'swap' && !(H.st === 'fall' && H.t > 1.2);
   if (qn && playing && !(H.st === 'run' && H.t < 1.2)) { qt += dt * rate; while (qt >= 1 && qn) { qt--; if (!throwFish(queue[0].user)) break; qn--; if (!--queue[0].n) queue.shift(); } } else qt = .99; if (!qn) rate = CFG.minRate;
   dt0 -= dt; if (dq.length && playing && dt0 <= 0 && !(H.st === 'run' && H.t < 1.2) && throwHook(dq[0].user)) { dt0 = CFG.hookGap; if (!--dq[0].n) dq.shift(); }
@@ -542,6 +613,7 @@ function update(real) {
     { const want = H.from ? 0 : SPEED * (riding() ? 1 : CFG.foot) * (ctl.y < 0 ? ctl.y * CFG.back : ctl.y), a = (H.st === 'up' ? 5 : Math.abs(want) < .1 ? 16 : 9) * dt; H.sp += clamp(want - H.sp, -Math.max(a, 16 * dt * (H.sp > want && want >= 0)), a); H.z -= H.sp * dt; if (H.z > 3) { H.z = 3; H.sp = Math.max(0, H.sp); }
       if (ctl.jump && H.y <= 0 && H.st === 'run') { H.vy = CFG.hop * Math.sqrt(grav); H.y = .01; H.jl = -(H.jl || 1); } ctl.jump = false;
       const mv = !H.from && !atGoal() && (riding() || Math.hypot(ctl.x * CFG.walk, want) > .4), yaw = riding() ? Math.atan2(-H.vx, Math.max(Math.abs(H.sp), 3.5)) : Math.atan2(-ctl.x * CFG.walk, want || .01); if (mv) { let d = yaw - H.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); H.yaw += d * (1 - Math.exp(-9 * dt)); } } // faces where he runs; on the unicycle he rolls back without turning round
+    stepRides();
     { const tgt = H.from ? 0 : ctl.x * CFG.walk, air = H.y > .05, onB = H.z < 0 && H.z > -LEN, edge = CFG.edge * wide(H.z);
       H.vx = tgt + (H.vx - tgt) * Math.exp(-CFG.grip * dt); H.x += H.vx * dt; if (!onB) { const e = atGoal() ? 1.8 : edge; H.x = clamp(H.x, -e, e); }
       const hold = Math.abs(H.x) > edge - .06 ? .12 : .28, L = H.lean, W = H.leanV; // his muscles can only correct so much, less at the edge of the planks
@@ -564,7 +636,7 @@ function update(real) {
     animate(dt, clamp(Math.hypot(H.sp, H.st === 'finish' ? 0 : ctl.x * CFG.walk * 1.3) / 3, 0, 1)); // turns round and cheers at the camera
     if (H.t > CFG.joy) $('fade').style.opacity = clamp((H.t - CFG.joy) / .6, 0, 1); if (H.t > CFG.joy + .8) { H.st = 'swap'; H.t = 0; }
   } else { restart(H.round + 1); animate(0, 0); }
-  stepFish(dt); stepHooks(dt); stepDrops(dt); placeSpot(); camera(real); tags.step(dt, H.sp); const f = rag.on ? rag.p[0].clone() : V(H.x, deckY(H.z), H.z - 2); follow(cam, f, dt); hud(); 
+  stepFish(dt); stepHooks(dt); stepDrops(dt); placeSpot(); if (!trailer?.camera()) camera(real); tags.step(dt, H.sp); const f = rag.on ? rag.p[0].clone() : V(H.x, deckY(H.z), H.z - 2); follow(cam, f, dt); hud(); 
 }
 let lastH = -1; function hud() {
   const d = clamp(-H.z / LEN, 0, 1), c = Math.round(d * LEN); if (c === lastH) return; lastH = c;
@@ -609,10 +681,11 @@ function rudeNoise(kind, t, hz, vol) {
 }
 const DUCK = { slap: [.6, .15], bonk: [.45, .25], punch: [.35, .35], horn: [.5, .6], crash: [.2, .6], cry: [.3, 1.6] }; // music: how quiet, for how many seconds
 const MORE = { // sounds of the stream events
+  bell: () => { tone(2350, 2300, .5, .12); tone(3520, 3480, .35, .06); tone(2350, 2300, .6, .1, 'sine', .11); },
   beat: v => { tone(62, 42, .13, .9 * v); tone(56, 38, .16, .7 * v, 'sine', .17); }, ping: () => { tone(1250, 1900, .16, .16); tone(2500, 2100, .22, .07); }, shield: () => [440, 660, 990].forEach((f, i) => tone(f, f * 1.02, .35, .13, 'sine', i * .07)),
   gust: () => { noise(260, 1100, 1.3, .9); noise(500, 240, 2.6, .55); }, fanfare: () => [392, 523, 659, 784].forEach((f, i) => tone(f, f, i === 3 ? .6 : .16, .17, 'triangle', i * .11)),
 };
-function sfx(k, vol = 1) { if (!ac || ac.state !== 'running') return; if (MORE[k]) return MORE[k](vol); if (DUCK[k]) music.duck(...DUCK[k]); if (k === 'slap') slap(vol); else if (k === 'bonk') { tone(190, 90, .16, .8 * vol, 'triangle'); noise(900, 200, .09, .7 * vol); } else if (k === 'punch') { noise(1400, 180, .2, .9); tone(150, 38, .24, .9); } else if (k === 'land') { noise(700, 120, .16, .5 * vol, 'lowpass'); } else if (k === 'horn') { for (const at of [0, .28]) for (const f of [392, 494]) tone(f, f * .98, at ? .5 : .2, .13, 'sawtooth', at); tone(70, 120, 2.4, .22, 'sawtooth'); } else if (k === 'crash') { noise(1800, 90, .5, 1, 'lowpass'); noise(5200, 1600, .35, .4); tone(120, 30, .4, 1); } else if (k === 'creak') { tone(95, 62, .34, .28, 'sawtooth'); noise(320, 90, .4, .5, 'lowpass'); } else if (k === 'clank') { noise(3200, 900, .12, .5 * vol); tone(240, 90, .14, .5 * vol, 'triangle'); } else if (k === 'whoosh') noise(500, 1900, .45, .1 * vol); else if (k === 'win') [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .5, .2, 'triangle', i * .13)); }
+function sfx(k, vol = 1) { if (PREVIEW || !ac || ac.state !== 'running') return; if (MORE[k]) return MORE[k](vol); if (DUCK[k]) music.duck(...DUCK[k]); if (k === 'slap') slap(vol); else if (k === 'bonk') { tone(190, 90, .16, .8 * vol, 'triangle'); noise(900, 200, .09, .7 * vol); } else if (k === 'punch') { noise(1400, 180, .2, .9); tone(150, 38, .24, .9); } else if (k === 'land') { noise(700, 120, .16, .5 * vol, 'lowpass'); } else if (k === 'horn') { for (const at of [0, .28]) for (const f of [392, 494]) tone(f, f * .98, at ? .5 : .2, .13, 'sawtooth', at); tone(70, 120, 2.4, .22, 'sawtooth'); } else if (k === 'crash') { noise(1800, 90, .5, 1, 'lowpass'); noise(5200, 1600, .35, .4); tone(120, 30, .4, 1); } else if (k === 'creak') { tone(95, 62, .34, .28, 'sawtooth'); noise(320, 90, .4, .5, 'lowpass'); } else if (k === 'clank') { noise(3200, 900, .12, .5 * vol); tone(240, 90, .14, .5 * vol, 'triangle'); } else if (k === 'whoosh') noise(500, 1900, .45, .1 * vol); else if (k === 'win') [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .5, .2, 'triangle', i * .13)); }
 // ---------- his voice: a buzz (the vocal cords) through three resonances (the mouth). They glide from one vowel to the next ----------
 const VOWEL = { a: [760, 1180, 2550], o: [500, 880, 2450], u: [340, 820, 2250], e: [560, 1700, 2500], i: [310, 2150, 2900], h: [620, 1240, 2450] };
 // [vowels, pitch in Hz along the way, seconds, hoarseness 0..1, ends with a puff of air]
@@ -623,7 +696,7 @@ const CRIES = { 1: [['hu', [165, 120], .17, .25], ['a', [215, 150], .17, .15], [
   5: [['uaa', [210, 380, 330], .75, .1], ['ieaa', [260, 400, 420, 250], .8, .15], ['hahaha', [250, 330, 230, 310, 210, 280], .95, .1]] }; // joy
 let cryAt = -9, cryEnd = -9, lastCry, mouth;
 function cry(level) {
-  if (!ac || ac.state !== 'running') return; const c = ac.currentTime; if (level === 1 ? c < cryEnd + .12 || c < cryAt + .42 : level === 2 && c < cryAt + .2) return; // he needs a breath between two slaps
+  if (PREVIEW || !ac || ac.state !== 'running') return; const c = ac.currentTime; if (level === 1 ? c < cryEnd + .12 || c < cryAt + .42 : level === 2 && c < cryAt + .2) return; // he needs a breath between two slaps
   const list = CRIES[level].filter(q => q !== lastCry), q = lastCry = list[Math.random() * list.length | 0], [vow, pitch, sec, rough, puff] = q, t = sec * rnd(.9, 1.15), k = rnd(.93, 1.08), vol = [0, .5, .8, 1, .75, .6][level]; cryAt = c; cryEnd = c + t;
   if (mouth) mouth.gain.setTargetAtTime(0, c, .015); mouth = ac.createGain(); mouth.connect(out); if (level > 2) music.duck(...DUCK.cry);
   const env = ac.createGain(), o = ac.createOscillator(), air = ac.createBufferSource(), airG = ac.createGain(), rasp = ac.createOscillator(), raspG = ac.createGain();
@@ -634,7 +707,7 @@ function cry(level) {
   [1, .6, .28].forEach((g, n) => { const b = ac.createBiquadFilter(), bg = ac.createGain(); b.type = 'bandpass'; b.Q.value = [5, 8, 9][n]; bg.gain.value = g * 1.5; [...vow].forEach((w, i) => { const f = VOWEL[w][n]; i ? b.frequency.linearRampToValueAtTime(f, c + t * i / (vow.length - 1)) : b.frequency.setValueAtTime(f, c); }); o.connect(b); air.connect(airG).connect(b); b.connect(bg).connect(env); });
   env.connect(mouth); for (const n of [o, rasp]) { n.start(c); n.stop(c + t); } air.start(c, Math.random()); air.stop(c + t); if (puff) noise(1900, 700, t + .1, .1 * vol);
 }
-if (qs.has('stream')) audio(); for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { audio(); if (ac?.state === 'suspended') ac.resume(); });
+if (qs.has('stream') || PREVIEW) audio(); for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { audio(); if (ac?.state === 'suspended') ac.resume(); });
 const mute = () => { muted = !muted; try { localStorage.setItem('muted', muted ? '1' : '0'); } catch { } if (out) out.gain.setTargetAtTime(muted ? 0 : 1, ac.currentTime, .03); }; // key M
 addEventListener('keydown', e => { if (e.code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) mute(); });
 
@@ -646,9 +719,17 @@ if (qs.has('stream') && !qs.has('buttons')) for (const id of ['test', 'free']) $
 
 for (const im of document.querySelectorAll('[data-icon]')) im.src = ICON[im.dataset.icon];
 
+// ---------- ?preview: the trailer ----------
+const trailer = PREVIEW ? makePreview({ cam, title: $('title'), fade: $('fade'), render, update, where: () => [H.x + deckX(H.z), flat(H.z), H.z],
+  begin(q) { // everything as if the game had just been loaded, then he is already on his way
+    now = 50; restart(q.round, q.rides); queue.length = dq.length = carQ.length = qn = 0; qt = dt0 = 0; zoomT = zoomK = pull = windNow = shakeLeft = shakeV = shakeP = shieldLeft = shieldHit = 0; slow = 1; gusts.n = gusts.t = 0; U.shake.value = U.hit.value = 0; mix.setTime(0);
+    Object.assign(H, { z: q.at(), sp: SPEED, t: 1.3, jl: 1, joyAt: 0, dir: 1, killTxt: '' }); mono.sp0 = SPEED; Object.assign(mind, { think: 1e9, st: '', seen: -9, was: now, saw: 0, brace: false, braceAt: 0, gap: 0, run: false, late: false, move: false }); bot(); Object.assign(mind, { wake: 0, next: now, seq: [], hopAt: now + 99, idleAt: now + 99, restAt: now + 99 }); for (const c of dr) c.t = 9; for (const c of cf) c.t = 9;
+  },
+  give(k) { if (k === 'fish') { queue.push({ user: '', n: 1 }); qn++; } else if (k === 'hook') throwHook(''); else if (k === 'car') { carQ.push(''); stepCar(0); car.z = H.z - 24; } else if (k === 'shake') shakeLeft = CFG.shakeTime; else if (k === 'drop') { H.vx = 0; H.leanV.set(rnd(-1, 1), 0, -2); topple(); } } }) : null;
+if (PREVIEW) { tags.add = () => { }; CFG.gapMiss = 0; for (const id of ['hud', 'hint']) $(id).inert = true; await trailer.load(k => { $('pct').textContent = Math.round(k * 100) + '%'; }); }
 // ---------- loop ----------
 if (autopilot) $('hint').className = 'off';
-restart(H.round); animate(0, 0); update(1 / 60); polish(); car.o.visible = true; render(); car.o.visible = false; // the first car must not wait for its shaders
+if (!PREVIEW) { restart(H.round); animate(0, 0); update(1 / 60); } polish(); car.o.visible = true; render(); car.o.visible = false; // the first car must not wait for its shaders
  document.body.classList.add('ready');
-window.G = { CFG, GAPS, gapAt, live, tags, press, get shield() { return shieldLeft; }, gusts, crags, ctl, set auto(v) { autopilot = v; }, B, deckY, deckX, hooks, step: update, H, s, T, rag, fish, cam, car, mono, polish, cry, get audio() { return { ac, out }; }, startUp, sim: t => { for (let i = 0; i < t * 60; i++) update(1 / 60); }, draw: render, get queue() { return qn; }, get music() { return music; }, get volume() { return out?.gain.value; }, go: restart };
-if (!TEST) { let p = performance.now(), slowN = 0, fr = 0; r.setAnimationLoop(t => { const d = (t - p) / 1000; p = t; for (let left = Math.min(d, .1); left > 0; left -= 1 / 60) update(Math.min(left, 1 / 60)); render(); if (d < .5 && ++fr > 30) { slowN += d > .026 ? 1 : -.5; slowN = Math.max(0, slowN); if (slowN > 90 && pr > 1) { pr = Math.max(1, pr * .85); slowN = 0; fr = 0; size(); } } }); }
+window.G = { CFG, GAPS, gapAt, live, tags, press, get shield() { return shieldLeft; }, gusts, crags, ctl, set auto(v) { autopilot = v; }, B, deckY, deckX, hooks, step: update, H, s, T, rag, fish, cam, car, get mono() { return mono; }, rides, mind, trailer, polish, cry, get audio() { return { ac, out }; }, startUp, sim: t => { for (let i = 0; i < t * 60; i++) update(1 / 60); }, draw: render, get queue() { return qn; }, get music() { return music; }, get volume() { return out?.gain.value; }, go: restart };
+if (!TEST) { let p = performance.now(), slowN = 0, fr = 0; r.setAnimationLoop(t => { const d = (t - p) / 1000; p = t; if (trailer) trailer.run(d); else for (let left = Math.min(d, .1); left > 0; left -= 1 / 60) update(Math.min(left, 1 / 60)); render(); if (d < .5 && ++fr > 30) { slowN += d > .026 ? 1 : -.5; slowN = Math.max(0, slowN); if (slowN > 90 && pr > 1) { pr = Math.max(1, pr * .85); slowN = 0; fr = 0; size(); } } }); }

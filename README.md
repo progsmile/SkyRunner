@@ -8,9 +8,11 @@ Opening index.html directly does not work: browsers block modules and models on 
 
 - Keyboard: WASD or arrows to run, Space to jump, N for the next location
 - Music: put mp3 (or m4a, ogg, wav) files into `music/`; they play in random order, one fading into the next. M turns all sound off. Volume: `musicVolume` in `CFG`
-- Every attempt starts on a unicycle; once he is knocked off it he goes on by foot, a little slower (`foot` in `CFG`)
+- Every attempt starts on something with wheels: a unicycle, an electric scooter, a Segway, an electric one-wheeler or a bicycle (`rides.js`), in a random order. Another one waits at every gate. Once he is knocked off he goes on by foot, a little slower (`foot` in `CFG`), until the next gate
+- The bot steers a little against fish and punches it sees coming (`brace` in `CFG`: how often, 0 turns it off)
+- **Trailer:** `?preview` plays 30 seconds over and over: the title and eight short scenes in eight locations, without buttons, names and the noise of gifts, only music and wind. Scenes, cameras and seeds are in `preview.js`
 - Touch: drag to run, tap to jump
-- `?round=4` starts at a location (1-11); `?stream` lets the bot run (it presses the same arrow keys as a player and makes a player's mistakes) and turns the gift buttons into a guide for the viewers; `?stream&buttons` does the same but the buttons can be clicked
+- `?round=4` starts at a location (1-11), after that they follow one after the other; `?stream` lets the bot run (it presses the same arrow keys as a player and makes a player's mistakes) and turns the gift buttons into a guide for the viewers; `?stream&buttons` does the same but the buttons can be clicked
 - Gifts from code: `window.gift({ user: 'Kate', gift: 'rose', count: 5 })`, gift is the TikTok name: `Rose`, `Finger Heart`, `Rosa`, `Donut` or `Corgi`. They throw fish, punch, shake the bridge or send a car the other way; what each one does is in the `GIFTS` table in `game.js`
 - Every gift is greeted with a loud FAAH!, the dearer the longer (`RUDE` in `game.js`, which also knows `fart` and `burp`); `rude: false` in `CFG` turns it off
 - Likes and followers: `live.like({ count: 20 })`, every `likesPerGust` likes blow a gust of wind; `live.follow({ user: 'Kate' })` gives him a shield for `shieldTime` seconds. The like and follow buttons do the same for testing

@@ -3,12 +3,18 @@
 import * as T from 'three';
 import { mergeGeometries } from './lib/utils/BufferGeometryUtils.js';
 export const WHEEL = .29, CRANK = .135, PEDAL = .15; // wheel radius, length of a crank, how far out the middle of a pedal is
-export function makeUnicycle(seat) {
-  const M = (color, roughness, o = {}) => new T.MeshStandardMaterial({ color, roughness, ...o }), v = a => new T.Vector3(...a), P2 = Math.PI / 2;
-  const paint = new T.MeshPhysicalMaterial({ color: 0x0c0d0f, roughness: .3, clearcoat: 1, clearcoatRoughness: .05 }), chrome = M(0xdfe4ea, .14, { metalness: 1 }), rubber = M(0x1b1b1d, .95), leather = M(0x101113, .42), plastic = M(0x1c1d20, .7), red = M(0xc01010, .25, { emissive: 0xff2010, emissiveIntensity: .8 });
+// Building kit: geometry is collected per group and material, done() turns it into one mesh each. Materials given to done() cast no shadow
+export function kit() {
+  const M = (color, roughness, o = {}) => new T.MeshStandardMaterial({ color, roughness, ...o }), coat = color => new T.MeshPhysicalMaterial({ color, roughness: .3, clearcoat: 1, clearcoatRoughness: .05 }), v = a => new T.Vector3(...a);
   const group = (to, x = 0, y = 0, z = 0) => { const g = new T.Group(); g.position.set(x, y, z); g.userData.l = new Map(); to?.add(g); all.push(g); return g; }, all = [];
   const put = (g, m, geo) => { geo = geo.index ? geo.toNonIndexed() : geo; for (const a of Object.keys(geo.attributes)) if (a !== 'position' && a !== 'normal') geo.deleteAttribute(a); const l = g.userData.l; l.has(m) ? l.get(m).push(geo) : l.set(m, [geo]); };
   const bar = (g, m, a, b, r, n = 14) => { a = v(a); b = v(b); const d = b.clone().sub(a); put(g, m, new T.CylinderGeometry(r, r, d.length(), n).applyQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), d.clone().normalize())).translate(...a.add(b).multiplyScalar(.5))); };
+  const done = (...light) => { for (const g of all) for (const [m, l] of g.userData.l) { const q = new T.Mesh(mergeGeometries(l), m); q.castShadow = !light.includes(m); q.receiveShadow = true; q.frustumCulled = false; g.add(q); } };
+  return { M, coat, group, put, bar, all, done };
+}
+export function makeUnicycle(seat) {
+  const { M, coat, group, put, bar, all } = kit(), v = a => new T.Vector3(...a), P2 = Math.PI / 2;
+  const paint = coat(0x0c0d0f), chrome = M(0xdfe4ea, .14, { metalness: 1 }), rubber = M(0x1b1b1d, .95), leather = M(0x101113, .42), plastic = M(0x1c1d20, .7), red = M(0xc01010, .25, { emissive: 0xff2010, emissiveIntensity: .8 });
   const o = group(), wheel = group(o, 0, WHEEL, 0), crank = group(o, 0, WHEEL, 0), W = WHEEL;
   // wheel
   put(wheel, rubber, new T.TorusGeometry(W - .032, .029, 12, 52).rotateY(P2));
@@ -31,5 +37,5 @@ export function makeUnicycle(seat) {
     for (const z of [-.036, .036]) put(p, plastic, new T.BoxGeometry(.088, .022, .013).translate(0, 0, z)); for (const x of [-.038, 0, .038]) put(p, plastic, new T.BoxGeometry(.012, .018, .072).translate(x, 0, 0)); bar(p, chrome, [-s * .055, 0, 0], [s * .04, 0, 0], .007, 8); for (const z of [-.0435, .0435]) put(p, red, new T.BoxGeometry(.045, .011, .003).translate(0, 0, z)); return p; }); // left, right
   for (const g of all) for (const [m, l] of g.userData.l) { const q = new T.Mesh(mergeGeometries(l), m); q.castShadow = m !== red && !(g === wheel && m === chrome); q.receiveShadow = m === leather; q.frustumCulled = false; g.add(q); }
   const hull = [[0, 0, 0], [0, W, -W], [0, W, W], [0, W * 2, 0], [0, seat, -.17], [0, seat, .17], [-.07, seat - .03, 0], [.07, seat - .03, 0], [-.19, W - CRANK, 0], [.19, W + CRANK, 0]].map(v); // points that touch the ground when it tumbles
-  return { o, wheel, crank, pedals, hull, seat, shiny: [[paint, .5], [chrome, .9]] };
+  return { key: 'unicycle', o, wheels: [[wheel, W]], wheel, crank, pedals, hull, seat, com: v([0, .5, 0]), spin: .11, shiny: [[paint, .5], [chrome, .9]] };
 }
