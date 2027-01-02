@@ -15,7 +15,7 @@ import { makeUnicycle, WHEEL, CRANK } from './unicycle.js';
 const CFG = {
   runSeconds: 80, fishSize: .8, school: 10, fishGap: .1, minRate: 7, burstSeconds: 3, // school: fish per rose, one every fishGap seconds; together they hit as hard as one fish of full mass
   // No hit counters: a fish only passes on its momentum. Where he stands and how he already leans decides the rest.
-  mass: .31,          // fish mass / hero mass: sideways speed he takes from a fish
+  mass: .28,          // fish mass / hero mass: sideways speed he takes from a fish
   massZ: .05,         // the same along the bridge (he is braced for running)
   sway: 2.3,          // small fish come one by one and he rights himself in between: they tip him this much more, so a rose rocks him like one big fish
   grip: 4.6,          // how fast his shoes stop a sideways slide, 1/s
@@ -36,7 +36,7 @@ const CFG = {
   slide: 1,           // share of his sideways speed he keeps when he is knocked down
   together: .5,       // how often he goes over the edge still on the unicycle
   topple: .7,         // lean (radians) past which he cannot stand any more
-  hookPower: 1.29,     // a hook hits this many times harder than a whole rose
+  hookPower: 1.43,     // a hook hits this many times harder than a whole rose
   likesPerGust: 100, gustTime: 2.6, gust: 12, // so many likes blow a gust of wind: seconds, and how hard it pushes, m/s2
   shieldTime: 8,      // seconds a new follower protects him from fish and punches
   bigGift: 100,       // gifts worth this many coins get the whole screen
@@ -290,7 +290,7 @@ function getUp(dt) {
 function restart(next) {
   if (next !== undefined) { H.round = next % LOCATIONS.length; const l = setLocation(H.round); polish(); grav = l.gravity; stage.style.setProperty('--c', l.css); }
   rag.on = false; Object.assign(H, { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, flail: 0, yaw: 0, y: 0, vy: 0, hitAt: -9, from: null }); for (const k of ['head', 'headV', 'body', 'bodyV', 'lean', 'leanV']) H[k].set(0, 0, 0); camCut = true; $('fade').style.opacity = 0; for (const f of fish) { f.st = 0; f.o.visible = false; } for (const f of hooks) { f.st = 0; f.o.visible = false; } car.st = 0; car.o.visible = false; mono.st = 'ride'; mono.o.visible = true; mono.acc = mono.sp0 = mono.a = 0;
-  tense = false; $('hud').classList.remove('tense'); msg('Stop him!', 'Your gifts knock him off the bridge', 'intro');
+  tense = false; $('hud').classList.remove('tense'); msg('', ''); $('msg').className = '';
 }
 function msg(a, b, c = '') { $('mt').textContent = a; $('ms').textContent = b; $('msg').className = 'on ' + c; }
 // he cannot stand any more: the ragdoll takes over with the speed and spin he has now. His feet were on the planks, so he goes down on the planks:
@@ -375,7 +375,7 @@ function stepWind(dt) {
   if (gusts.n && gusts.t <= 0 && up && H.t > 1.2) { gusts.n--; gusts.t = CFG.gustTime; gusts.dir = Math.random() < .5 ? -1 : 1; sfx('gust'); }
   let a = 0; if (gusts.t > 0) { gusts.t -= dt; a = gusts.dir * CFG.gust * Math.sin(clamp(gusts.t / CFG.gustTime, 0, 1) * Math.PI); if (up) { H.killer = WIND; H.how = 'blew'; H.hitAt = now; } }
   if (up && left > 0 && left < CFG.lastMetres) { // everybody can see that he is about to make it
-    if (!tense) { tense = true; $('hud').classList.add('tense'); msg('Last ' + CFG.lastMetres + ' m!', 'Stop him now!', 'last'); lastMsg = now; }
+    if (!tense) { tense = true; $('hud').classList.add('tense'); msg('Last ' + CFG.lastMetres + ' m!', '', 'last'); lastMsg = now; }
     const k = 1 - left / CFG.lastMetres; a += CFG.lastWind * (.4 + .6 * k) * Math.sin(now * 1.7) * Math.sin(now * .63 + 1); if (now > beatAt) { beatAt = now + lerp(.95, .45, k); sfx('beat', .5 + .5 * k); }
   } else if (tense && (left <= 0 || H.st === 'fall')) { tense = false; $('hud').classList.remove('tense'); }
   if (up && H.z < 0 && left > 0) { H.vx += a * dt; H.leanV.x += a * .32 * dt; }
@@ -516,7 +516,7 @@ function update(real) {
     if (H.st === 'down') H.z = lerp(H.z, rag.p[0].z, 1 - Math.exp(-8 * dt)); 
     rag.acc += dt; while (rag.acc > 1 / 120) { ragStep(); rag.acc -= 1 / 120; } m.updateMatrixWorld(true); ragPose(); holdMono(); if (H.st === 'down' && H.t > 4 && rag.p[0].y < deckY(rag.p[0].z) - .12) rag.over = true; if (H.st === 'down' && rag.over) goOff();
     if (H.st === 'down' && H.t > 1.5 && now - H.last > .6 && !rag.over && rag.p[0].y - deckY(rag.p[0].z) < .9 && rag.p[0].y - deckY(rag.p[0].z) > -.12) { const x = rag.p[0].x - deckX(rag.p[0].z); if (rag.p[0].z < 0 && rag.p[0].z > -LEN && Math.abs(x) > CFG.deck * wide(rag.p[0].z) - .08) for (const q of rag.o) q.x -= Math.sign(x) * 14 * dt / 120; else startUp(); } // hangs over the edge: slides off
-    if (H.st === 'fall') { if (H.t > .7 && $('mt').textContent !== 'Fell off!') msg('Fell off!', `${H.killTxt} at ${Math.round(-H.z)} m`, 'intro'); if (H.t > 2) $('fade').style.opacity = clamp((H.t - 2) / .6, 0, 1); if (H.t > 3) { restart(); animate(0, 0); } }
+    if (H.st === 'fall') { if (H.t > .7 && $('mt').textContent !== 'Fell off!') msg('Fell off!', `${H.killTxt} at ${Math.round(-H.z)} m`, 'intro'); if (H.t > 2) $('fade').style.opacity = clamp((H.t - 2) / .6, 0, 1); if (H.t > 3) { restart(H.round + 1); animate(0, 0); } }
   } else if (H.st === 'finish') {
     H.sp = Math.max(0, H.sp - dt * 7); H.z -= H.sp * dt; H.x *= Math.exp(-3 * dt); H.lean.multiplyScalar(Math.exp(-8 * dt)); H.leanV.set(0, 0, 0); H.yaw = lerp(H.yaw, Math.PI * (riding() ? 3 * T.MathUtils.smoothstep(H.t, .5, 1.6) : T.MathUtils.smoothstep(H.t, .7, 1.4)), 1 - Math.exp(-14 * dt)); H.flail = H.t > 1.3 ? .9 : 0; if (H.t > 1.5 && H.t < 3.6 && H.y <= 0 && H.sp < .5) { H.y = .01; H.vy = 2.9 * Math.sqrt(grav); popConfetti(34); } // jumps for joy
     animate(dt, clamp(Math.hypot(H.sp, H.st === 'finish' ? 0 : ctl.x * CFG.walk * 1.3) / 3, 0, 1)); // turns round and cheers at the camera
