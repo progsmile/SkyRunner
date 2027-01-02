@@ -130,7 +130,9 @@ float ff=f3(vP*vec3(.35,.9,.35)),fb=f3(vP*.06+9.);vec3 rk=mix(uRA,uRB,ff);rk=mix
 if(uStr.x>0.){float w=vP.y*uStr.y+fb*5.;float b=smoothstep(.35,.65,fract(w*.31))-smoothstep(.9,1.,fract(w*.31));rk=mix(rk,mix(mix(uRA,uRB,b),uRC,smoothstep(.6,.7,fract(w*.117))),uStr.x*.85)*(.8+.4*ff);}
 snowA=smoothstep(uTS.x,uTS.y,normalize(vN).y+((ff-.5)*.45+(fb-.5)*.2)*min(1.,uBump))*smoothstep(uTS.z,uTS.w,vP.y+(fb-.5)*30.*min(1.,uBump));diffuseColor.rgb=mix(rk,uTop*(.8+.4*ff),snowA);
 {float nr=1.-smoothstep(25.,70.,length(vViewPosition));if(nr>0.){float a=nz(vP*2.1),b=nz(vP*7.3),c=nz(vP*19.);diffuseColor.rgb*=mix(1.,(.62+.5*b+.3*c)*(1.-.22*smoothstep(.05,.0,abs(a-.5))*smoothstep(.35,.6,b)),nr*mix(1.,.3,snowA)*min(1.,uBump));}}
-if(uBeach>0.)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9,.72,.46),smoothstep(-29.,-33.,vP.y+(ff-.5)*5.));`)
+if(uBeach>0.){float j1=nz(vP*vec3(.42,.3,.42)+3.),j2=nz(vP*vec3(1.3,.9,1.3)),j3=nz(vP*.11+7.);diffuseColor.rgb*=mix(vec3(1.),mix(vec3(.42,.52,.45),vec3(1.28,1.16,.95),clamp(j1*.75+j2*.55-.15+(j3-.5)*.7,0.,1.)),snowA);
+float sh=vP.y+(ff-.5)*5.;vec3 sand=vec3(.9,.72,.46)*(.86+.24*j2);sand*=mix(vec3(.50,.47,.44),vec3(1.),smoothstep(-35.9,-34.4,vP.y+(fb-.5)*1.5));diffuseColor.rgb=mix(diffuseColor.rgb,sand,smoothstep(-29.,-33.,sh));
+float fw=vP.y+35.75-.22*sin(uT*.7+j3*25.);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.),smoothstep(.34,.1,abs(fw))*smoothstep(.25,.55,nz(vec3(vP.xz*.9,uT*.25)))*.85);}`)
       .replace('#include <normal_fragment_maps>', `{float e=.22,k=uBump*mix(1.,.12,snowA)*(1.-smoothstep(50.,190.,length(vViewPosition)));if(k>.01){vec3 q=vP*vec3(.7,1.1,.7);float b=f3(q);vec3 g=vec3(f3(q+vec3(e,0,0)),f3(q+vec3(0,e,0)),f3(q+vec3(0,0,e)))-b;normal=normalize(normal-k/e*(viewMatrix*vec4(g,0.)).xyz);}}`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
 gl_FragColor.rgb+=uGlow*(exp(-max(0.,vP.y+36.)*.16)*.5+smoothstep(.035,.0,abs(fb-.5))*smoothstep(.5,.62,ff)*exp(-max(0.,vP.y+36.)*.03)*.8);
@@ -183,7 +185,7 @@ c=mix(c,uHor,smoothstep(150.,uKind==3?1400.:900.,d)*(uKind==2?.75:1.));gl_FragCo
     pts.material.color.set(l.part[0]).multiplyScalar(1.6); pts.material.size = l.part[1]; pVel = l.part[2]; pts.geometry.setDrawRange(0, l.part[3]);
     if (old) { balloons = old.balloons; return l; }
     for (const a of [[30, 330, -700, 90, 170, 430], [-330, -30, -700, 90, 170, 430], [-480, 480, -1150, -700, 360, 170], [-480, 480, 90, 480, 260, 110], [-30, 30, -700, -585, 36, 64]]) add(loc.g, grid(l.height, ...a), 0, -LIFT);
-    balloons = loc.balloons = addProps(l, loc.g, R, crags, LIFT, U.noise); if (keep) kept.set(i, loc);
+    balloons = loc.balloons = addProps(l, loc.g, R, crags, LIFT, U.noise, U.t); if (keep) kept.set(i, loc);
     if (l.planet === 'earth') { const p = earth(130, U); p.position.set(215, 175, -1500); loc.b.add(p); }
     else if (l.planet) { const p = new T.Mesh(new T.SphereGeometry(210, 64, 40), new T.MeshStandardMaterial({ map: planets[l.planet](), roughness: 1, fog: false, envMapIntensity: 0, emissive: 0xffffff, emissiveIntensity: .22 })); p.material.emissiveMap = p.material.map; p.position.set(250, 330, -1500); p.rotation.set(.3, 0, .35); loc.b.add(p);
       const q = new T.RingGeometry(270, 430, 128, 1), u = q.attributes.uv, v = q.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, .5, (Math.hypot(v.getX(i), v.getY(i)) - 270) / 160); const o = new T.Mesh(q, new T.MeshBasicMaterial({ map: planets.ring(), side: T.DoubleSide, transparent: true, opacity: .75, fog: false })); o.position.copy(p.position); o.rotation.set(1.25, .35, 0); loc.b.add(o); }
