@@ -1,0 +1,8 @@
+{
+  "name": "sky-bridge-tiktok",
+  "private": true,
+  "type": "module",
+  "description": "Sends the gifts, likes and follows of a TikTok live stream to the game",
+  "engines": { "node": ">=20" },
+  "dependencies": { "tiktok-live-connector": "2.6.0" }
+}

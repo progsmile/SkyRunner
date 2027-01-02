@@ -1,8 +1,8 @@
 // Sky Bridge: the hero runs to the finish in 80 s; every rose throws a school of fish at his head.
-// Reach the finish -> next location. Fall off -> the same round starts again.
+// Reach the finish or fall off -> next location.
 import * as T from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { buildWorld, deckX, deckY, shakeX, sag, wide, U, LEN, SPAN, LIFT, GATES, POST } from './world.js';
+import { buildWorld, deckX, deckY, shakeX, sag, wide, U, LEN, SPAN, LIFT, GATES, POST, GAPS, gapAt } from './world.js';
 import { LOCATIONS } from './locations.js';
 import { tuxedo } from './skin.js';
 import { gradeColours, makeGlow, grain } from './film.js';
@@ -26,6 +26,7 @@ const CFG = {
   hop: 4.3,           // the player's own jump, m/s
   step: 9,            // arrow pressed towards the side he leans to: he gets a foot under himself and rights himself, rad/s2
   room: .5,           // bot: steps under himself only with this much plank left on that side, m
+  gaps: 1, gapMiss: .03, // gaps with missing planks per span (five spans), and how often the bot jumps too late
   getUp: 2,           // seconds he takes to get back on his feet
   carSpeed: 15, carThrow: 9, carSide: 4.4, // m/s: the car, how fast it throws him back, and how far sideways at most (this decides whether he stays on the bridge)
   shakeTime: 3, shakePush: 1.4, // gift that shakes the bridge: seconds per gift, and how much of the jolt reaches his body
@@ -74,7 +75,7 @@ window.createImageBitmap = undefined; // textures go through <img>, which the pa
 let got = 0; const load = f => new GLTFLoader().loadAsync(f).then(g => { $('pct').textContent = Math.round(++got / 3 * 100) + '%'; return g; });
 const [hero, anim, fishG] = await Promise.all(['hero.glb', 'anim.glb', 'fish.glb'].map(load));
 await document.fonts?.load('900 128px Rubik', 'START').catch(() => { });
-const { follow, setLocation, crags } = buildWorld(s, r);
+const { follow, setLocation, crags, layGaps } = buildWorld(s, r);
 
 // ---------- hero + retargeted run ----------
 const m = hero.scene; m.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; if (o.material.map) o.material.map.anisotropy = 16; } });
@@ -162,7 +163,7 @@ function ragStep() {
     for (const [a, b, l] of rods) { dv.copy(p[b]).sub(p[a]); const d = dv.length() || 1e-5; dv.multiplyScalar((d - l) / d * .5); p[a].add(dv); p[b].sub(dv); }
     for (const [a, b, , l] of mins) { dv.copy(p[b]).sub(p[a]); const d = dv.length() || 1e-5; if (d < l) { dv.multiplyScalar((d - l) / d * .5); p[a].add(dv); p[b].sub(dv); } }
     ragLegs(!k);
-    if (!free) for (let i = 0; i < p.length; i++) { const x = p[i].x - deckX(p[i].z), y = deckY(p[i].z) + rad[i]; const plat = p[i].z > 0 || p[i].z < -LEN; if ((plat || Math.abs(x) < CFG.deck * wide(p[i].z) + .05) && p[i].y < y && o[i].y > y - .6) { p[i].y = y; if (!k) { o[i].x = lerp(o[i].x, p[i].x, .07); o[i].z = lerp(o[i].z, p[i].z, .05); } } }
+    if (!free) for (let i = 0; i < p.length; i++) { const x = p[i].x - deckX(p[i].z), y = deckY(p[i].z) + rad[i]; const plat = p[i].z > 0 || p[i].z < -LEN; if ((plat || Math.abs(x) < CFG.deck * wide(p[i].z) + .05 && !gapAt(p[i].z)) && p[i].y < y && o[i].y > y - .6) { p[i].y = y; if (!k) { o[i].x = lerp(o[i].x, p[i].x, .07); o[i].z = lerp(o[i].z, p[i].z, .05); } } }
     if (gate) ragPosts(gate, !k);
   }
   if (free) for (const c of crags) if (Math.abs(p[0].z - c.z) < c.half + 1) ragRock(c);
@@ -177,7 +178,7 @@ function ragPose() {
 
 // soft dark spot under his feet, where the sun's shadow alone leaves him floating
 const spot = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 31); g.addColorStop(0, 'rgba(0,0,0,.75)'); g.addColorStop(.5, 'rgba(0,0,0,.3)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); const o = new T.Mesh(new T.PlaneGeometry(.95, 1.15).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ map: new T.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); s.add(o); return o; })();
-const placeSpot = () => { spot.visible = !rag.on; spot.position.set(H.x + deckX(H.z), deckY(H.z) + .03, H.z); spot.rotation.x = Math.atan2(deckY(H.z - .3) - deckY(H.z + .3), .6); spot.material.opacity = clamp(1 - H.y * 1.4, 0, 1); };
+const placeSpot = () => { spot.visible = !rag.on && !gapAt(H.z); spot.position.set(H.x + deckX(H.z), deckY(H.z) + .03, H.z); spot.rotation.x = Math.atan2(deckY(H.z - .3) - deckY(H.z + .3), .6); spot.material.opacity = clamp(1 - H.y * 1.4, 0, 1); };
 // ---------- state ----------
 const TOUCH = [['LeftHand', .04], ['RightHand', .04], ['LeftLeg', .07], ['RightLeg', .07], ['LeftFoot', .07], ['RightFoot', .07], ['LeftToeBase', .02], ['RightToeBase', .02]]; // joint and its height when it rests on the ground
 const H = { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, lean: V(), leanV: V(), head: V(), headV: V(), body: V(), bodyV: V(), flail: 0, yaw: 0, round: 0, dir: 1, y: 0, vy: 0, killer: '', hitAt: -9 };
@@ -245,7 +246,7 @@ function stepMono(dt) {
   if (mono.st !== 'loose') return; const { p, v, w, o } = mono, n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
   for (let k = 0; k < n; k++) {
     v.y -= 11 * grav * h; p.addScaledVector(v, h); const wl = w.length(); if (wl > 1e-4) o.quaternion.premultiply(bq.setFromAxisAngle(V().copy(w).divideScalar(wl), wl * h)).normalize(); let low = 0, touch = 0;
-    for (const c of mono.hull) { const r = c.clone().sub(COM).applyQuaternion(o.quaternion), q = r.clone().add(p), g = deckY(q.z), deep = g + .02 - q.y; if (deep < 0 || deep > .35 || (q.z < 0 && q.z > -LEN && Math.abs(q.x - deckX(q.z)) > CFG.deck * wide(q.z))) continue; low = Math.max(low, deep); touch++;
+    for (const c of mono.hull) { const r = c.clone().sub(COM).applyQuaternion(o.quaternion), q = r.clone().add(p), g = deckY(q.z), deep = g + .02 - q.y; if (deep < 0 || deep > .35 || (q.z < 0 && q.z > -LEN && (gapAt(q.z) || Math.abs(q.x - deckX(q.z)) > CFG.deck * wide(q.z)))) continue; low = Math.max(low, deep); touch++;
       const u = V().crossVectors(w, r).add(v); if (u.y >= 0) continue; if (u.y < -1.6 && now - mono.clankAt > .15) { mono.clankAt = now; sfx('clank', clamp(-u.y / 5, .2, 1)); }
       const J = V(0, -u.y * 1.25, 0), fr = V(-u.x, 0, -u.z), fl = fr.length(); J.addScaledVector(fr, Math.min(1, .5 * J.y / Math.max(fl, 1e-4))); const rn = V().crossVectors(r, V(0, 1, 0)); J.multiplyScalar(.75 / (1 + rn.lengthSq() / SPIN)); v.add(J); w.addScaledVector(V().crossVectors(r, J), 1 / SPIN); }
     if (touch && p.z < 0 && p.z > -LEN) v.x += mono.side * 9 * h; // and does not stay on the planks
@@ -278,6 +279,7 @@ function startUp() {
   const yaw = Math.atan2(-d.x, -d.z), hips = wp(B.Hips), k0 = KEYS[prone ? 'four' : 'sit'];
   H.from = { q: Object.fromEntries(Object.keys(k0.q).map(k => [k, B[k].quaternion.clone()])), p: hips, h: wq(B.Hips), yaw, keys: prone ? ['four', 'knee', 'stand'] : ['sit', 'squat', 'stand'] };
   H.z = Math.min(2.9, hips.z + d.z * k0.hip * .8); H.x = clamp(hips.x - deckX(H.z) + d.x * k0.hip * .5, -.7 * wide(H.z), .7 * wide(H.z));
+  { const g = gapAt(H.z, -.3); if (g) H.z = H.z > (g.a + g.b) / 2 ? g.a + .45 : g.b - .45; } // stands up beside the gap, not in it
   H.last = now; H.vx = H.sp = 0; H.yaw = yaw; for (const k of ['lean', 'leanV', 'head', 'headV', 'body', 'bodyV']) H[k].set(0, 0, 0); H.st = 'up'; H.t = 0; rag.on = false;
 }
 function getUp(dt) {
@@ -291,6 +293,7 @@ function getUp(dt) {
 }
 
 function restart(next) {
+  layGaps(CFG.gaps);
   if (next !== undefined) { H.round = next % LOCATIONS.length; const l = setLocation(H.round); polish(); grav = l.gravity; stage.style.setProperty('--c', l.css); }
   rag.on = false; Object.assign(H, { st: 'run', t: 0, z: 0, x: 0, vx: 0, sp: 0, last: -9, flail: 0, yaw: 0, y: 0, vy: 0, hitAt: -9, from: null, won: false }); for (const k of ['head', 'headV', 'body', 'bodyV', 'lean', 'leanV']) H[k].set(0, 0, 0); camCut = true; $('fade').style.opacity = 0; for (const f of fish) { f.st = 0; f.o.visible = false; } for (const f of hooks) { f.st = 0; f.o.visible = false; } car.st = 0; car.o.visible = false; mono.st = 'ride'; mono.o.visible = true; mono.acc = mono.sp0 = mono.a = 0;
   tags.clear(); tense = false; $('hud').classList.remove('tense'); msg('', ''); $('msg').className = '';
@@ -300,17 +303,20 @@ function msg(a, b, c = '') { $('mt').textContent = a; $('ms').textContent = b; $
 // he keeps the speed he has: nothing at the edge holds him back
 function topple() { const both = riding() && H.x * H.vx > 0 && Math.abs(H.x + H.vx * .4) > CFG.deck * wide(H.z) && Math.random() < CFG.together; H.from = null; H.st = 'down'; H.t = 0; H.last = now; ragStart(V(H.vx * CFG.slide, H.y > 0 ? H.vy : .2, -H.sp * .7), V(H.leanV.z - 1.5, 0, -H.leanV.x * .3), both); H.y = H.vy = 0; }
 // a foot or the wheels came down beside the planks: that leg goes down first, the body follows it
+const GAP = []; // no planks under him
 const FEET = [['LeftFoot', 13, 11], ['RightFoot', 14, 12]];
 function voidStep() {
-  if (H.y > .02 || H.z >= 0 || H.z <= -LEN) return null;
+  if (H.y > .02 || H.z >= 0 || H.z <= -LEN) return null; if (!H.from && gapAt(H.z, .1)) return GAP;
   if (!riding() && !H.from) for (const f of FEET) { const p = wp(B[f[0]]), x = p.x - deckX(p.z); if (p.z < 0 && p.z > -LEN && p.y - deckY(p.z) < .15 && Math.abs(x) > CFG.deck * wide(p.z) + .04) return f; }
   return Math.abs(H.x) > CFG.deck * wide(H.z) + (riding() ? .03 : .12) ? FEET[H.x > 0 ? 1 : 0] : null; // the wheels or both feet have left the planks
 }
-function slip([, foot, knee]) {
+function slip(f) {
+  if (f === GAP) { const both = riding() && Math.random() < CFG.together; H.st = 'down'; H.t = 0; H.last = now; rag.gap = true; ragStart(V(H.vx * .5, Math.min(-2.2, H.vy), -H.sp * .3), V(-.6, 0, 0), both); H.y = H.vy = 0; return; } // straight down between the planks
+  const [, foot, knee] = f;
   const sd = Math.sign(H.x) || 1, both = riding() && Math.random() < CFG.together; H.from = null; H.st = 'down'; H.t = 0; H.last = now; ragStart(V(H.vx * .6 + sd * .7, -.3, -H.sp * .55), V(0, 0, -sd * 1.5), both); H.y = H.vy = 0;
   rag.o[foot].y += 3.5 / 120; rag.o[knee].y += 2 / 120; rag.o[0].y += 1 / 120;
 }
-function goOff() { H.st = 'fall'; H.t = 0; H.killTxt = now - H.hitAt < 3 ? `${H.killer} ${H.how} him off` : 'He fell'; slow = calm ? 1 : .4; cry(4); live.fell(now - H.hitAt < 3 && H.killer !== WIND ? H.killer : ''); }
+function goOff() { H.st = 'fall'; H.t = 0; H.gap = !!gapAt(rag.p[0].z, -.4) && Math.abs(rag.p[0].x - deckX(rag.p[0].z)) < wide(rag.p[0].z); H.killTxt = now - H.hitAt < 3 ? `${H.killer} ${H.how} him off` : 'He fell'; slow = calm ? 1 : .4; cry(4); live.fell(now - H.hitAt < 3 && H.killer !== WIND ? H.killer : ''); }
 // On the far side he has won already (H.won). A gift breaks off his joy; once he stands still again he goes on with it. Thrown back onto the bridge he has to ride in again.
 const atGoal = () => H.won && H.z <= -LEN - 2.5;
 function disturb() { if (H.st !== 'finish') return; H.joyT = Math.max(1.8, H.t); H.st = 'run'; H.t = 3; H.flail = 0; H.sp = Math.min(H.sp, 1); $('msg').className = ''; }
@@ -343,7 +349,7 @@ function stepFish(dt) {
     const u = Math.min(1, f.t / f.d), p = f.a.clone().lerp(headPos(), u); p.y += Math.sin(u * Math.PI) * 1.1; f.v.copy(p).sub(f.o.position).divideScalar(Math.max(dt, 1e-3)); f.o.position.copy(p); if (f.v.lengthSq() > .01) { f.o.quaternion.setFromUnitVectors(ZP, f.v.clone().normalize()); f.o.quaternion.multiply(q1.setFromAxisAngle(ZP, f.roll + f.t * 7)); f.o.rotateY(Math.sin(f.t * 40) * .25); }
     if (u >= 1) { f.st = 2; f.t = 0; f.hv = headPos().sub(f.a).divideScalar(f.d); f.hv.z += H.sp; hit(f); f.v.set(rnd(-2.6, 2.6), rnd(2.6, 4.6), -H.sp * .7 + rnd(-1.5, .8)); } }
   else if (f.st === 2) { f.t += dt; f.v.y -= 11 * grav * dt; f.o.position.addScaledVector(f.v, dt); const p = f.o.position, x = p.x - deckX(p.z), y = deckY(p.z) + .09;
-    if ((Math.abs(x) < wide(p.z) || p.z > 0 || p.z < -LEN) && p.y < y && p.y > y - .7 && f.v.y < 0) { p.y = y; const flop = f.t < 4; f.v.set(f.v.x * .5 + (flop ? rnd(-.5, .5) : 0), flop ? rnd(.7, 1.9) : 0, f.v.z * .45); f.w.set(0, rnd(-5, 5), flop ? rnd(-7, 7) : 0); const e = new T.Euler().setFromQuaternion(f.o.quaternion, 'YXZ'); f.o.rotation.set(0, e.y, Math.PI / 2 * (Math.random() < .5 ? 1 : -1), 'YXZ'); }
+    if ((Math.abs(x) < wide(p.z) && !gapAt(p.z) || p.z > 0 || p.z < -LEN) && p.y < y && p.y > y - .7 && f.v.y < 0) { p.y = y; const flop = f.t < 4; f.v.set(f.v.x * .5 + (flop ? rnd(-.5, .5) : 0), flop ? rnd(.7, 1.9) : 0, f.v.z * .45); f.w.set(0, rnd(-5, 5), flop ? rnd(-7, 7) : 0); const e = new T.Euler().setFromQuaternion(f.o.quaternion, 'YXZ'); f.o.rotation.set(0, e.y, Math.PI / 2 * (Math.random() < .5 ? 1 : -1), 'YXZ'); }
     f.o.rotateX(f.w.x * dt); f.o.rotateY(f.w.y * dt); f.o.rotateZ(f.w.z * dt); if (f.t > 9 || p.y < -38 - LIFT) { f.st = 0; f.o.visible = false; } }
 }
 // ---------- hooks: a boxing glove swings round from his front to the side of his head ----------
@@ -426,7 +432,7 @@ function stepConfetti(dt) { if (!conf.visible) return; let on = false; cf.forEac
 
 // ---------- gifts API: window.gift({user, gift:'rose', count}) ----------
 const PLAYERS = ['Kate', 'Max_88', 'Luna', 'Oleh', 'Mia.star', 'DonutKing', 'Sofi', 'Big Tom', 'Zoe', 'Artem']; // made-up viewers for the test buttons
-const ICON = giftIcons(), live = window.live = makeLive({ gifts: GIFTS, icon: k => ICON[k], likesPerGust: CFG.likesPerGust, bigGift: CFG.bigGift, store: !!qs.get('ws'), on: {
+const ICON = giftIcons(), live = window.live = makeLive({ gifts: GIFTS, icon: k => ICON[k], likesPerGust: CFG.likesPerGust, bigGift: CFG.bigGift, store: !!qs.get('ws') || qs.has('live') && qs.get('live') !== 'test', on: {
   gift(user, G, n) {
     if (CFG.rude) rude(G.icon);
     if (G.cars) for (let i = 0; i < n * G.cars && carQ.length < 10; i++) carQ.push(user); if (G.hooks) dq.push({ user, n: Math.min(n * G.hooks, 50) }); if (G.shake) { shakeLeft = Math.min(15, Math.max(0, shakeLeft) + n * G.shake * CFG.shakeTime); shaker = user; const P = V(), end = now + CFG.shakeTime; tags.add(user, () => now < end && H.st !== 'swap' ? P.copy(headPos()).setY(headPos().y + .55) : null, { size: .25, hold: .3 }); }
@@ -435,6 +441,8 @@ const ICON = giftIcons(), live = window.live = makeLive({ gifts: GIFTS, icon: k 
   gust(n) { gusts.n = Math.min(3, gusts.n + n); }, shield() { shieldLeft = Math.min(20, shieldLeft + CFG.shieldTime); sfx('shield'); },
 } });
 const tags = makeTags(s, cam, live.picture); window.gift = live.gift;
+// ?live: the program in tiktok/ serves the game and sends the events of the stream
+if (qs.has('live')) new EventSource('/events').onmessage = e => { try { live.event(JSON.parse(e.data)); } catch (x) { console.warn('live event: ' + x.message); } };
 // ?ws=ws://localhost:PORT: gifts, likes and follows as JSON, see live.js
 if (qs.get('ws')) { const go = () => { const w = new WebSocket(qs.get('ws')); w.onmessage = e => { try { live.event(JSON.parse(e.data)); } catch (x) { console.warn('live event: ' + x.message); } }; w.onclose = () => setTimeout(go, 2000); }; go(); }
 
@@ -484,6 +492,16 @@ function bot() {
       const gap = car.st === 1 && !car.hit ? H.z - car.z : 99; if (gap < 20 && gap > 0 && H.st === 'run') { press.f = 0; press.b = 1; M.idle = 0; if (gap < 6 && M.scared !== car.user + car.t0) { M.scared = car.user + car.t0; if (some(.5)) ctl.jump = true; } }
       if (now > M.hopAt) { const gate = Math.abs(-H.z / SPAN - Math.round(-H.z / SPAN)) * SPAN; if (calmNow && H.st === 'run' && H.y <= 0 && Math.abs(stop) < .25 * w && gate > 6 && !qn && !dq.length) { ctl.jump = true; M.hops = M.hops ? M.hops - 1 : some(.3) ? 1 + (Math.random() * 2 | 0) : 0; M.hopAt = now + (M.hops ? rnd(.75, 1) : rnd(10, 28)); } else { M.hopAt = now + .5; M.hops = 0; } } // once in a while two or three hops in a row
     }
+  }
+  // a gap ahead: takes a run-up, jumps when the edge is close, now and then a moment too late
+  const g = GAPS.find(g => g.b < H.z + .1 && H.z - g.a < 12), d = g ? H.z - g.a : 99, air = 2 * CFG.hop / 13 / Math.sqrt(grav), need = g ? g.a - g.b + .45 : 0, full = SPEED * (riding() ? 1 : CFG.foot);
+  if (g && H.st === 'run' && !atGoal()) {
+    if (M.gap !== g) { M.gap = g; M.late = some(CFG.gapMiss); M.leap = rnd(.45, 1.25); M.run = false; } M.hopAt = Math.max(M.hopAt, now + 1); M.idle = 0; M.rest = 0;
+    const flies = H.sp * air > Math.max(0, d) + need, gapNow = car.st === 1 && !car.hit && H.z - car.z > 0 && H.z - car.z < 20;
+    if (H.y <= 0) { if (d < 1.5 && !flies && !M.late) M.run = true; if (M.run && (d > 3.4 || H.sp > .8 * full && flies)) M.run = false;
+      if (M.run) { press.f = 0; press.b = 1; } else if (!gapNow && d < 7 && now >= M.ready) { press.f = 1; press.b = 0; }
+      if (!M.run && !M.late && flies && d < M.leap && d > -.1) ctl.jump = true; if (gapNow && d < 1.2 && d > 0) { press.f = 0; press.b = 1; } }
+    else if (d < 1 && H.z > g.b - .3) { press.f = 1; press.b = 0; }
   }
   press.l = M.key < 0 ? 1 : 0; press.r = M.key > 0 ? 1 : 0; ctl.x = press.r - press.l; ctl.y = press.f - press.b;
 }
@@ -539,8 +557,8 @@ function update(real) {
   } else if (H.st === 'down' || H.st === 'fall') {
     if (H.st === 'down') H.z = lerp(H.z, rag.p[0].z, 1 - Math.exp(-8 * dt)); 
     rag.acc += dt; while (rag.acc > 1 / 120) { ragStep(); rag.acc -= 1 / 120; } m.updateMatrixWorld(true); ragPose(); holdMono(); if (H.st === 'down' && H.t > 4 && rag.p[0].y < deckY(rag.p[0].z) - .12) rag.over = true; if (H.st === 'down' && rag.over) goOff();
-    if (H.st === 'down' && H.t > 1.5 && now - H.last > .6 && !rag.over && rag.p[0].y - deckY(rag.p[0].z) < .9 && rag.p[0].y - deckY(rag.p[0].z) > -.12) { const x = rag.p[0].x - deckX(rag.p[0].z); if (rag.p[0].z < 0 && rag.p[0].z > -LEN && Math.abs(x) > CFG.deck * wide(rag.p[0].z) - .08) for (const q of rag.o) q.x -= Math.sign(x) * 14 * dt / 120; else startUp(); } // hangs over the edge: slides off
-    if (H.st === 'fall') { if (H.t > .7 && $('mt').textContent !== 'Fell off!') msg('Fell off!', `${H.killTxt} at ${Math.round(-H.z)} m`, 'intro'); if (H.t > 2) $('fade').style.opacity = clamp((H.t - 2) / .6, 0, 1); if (H.t > 3) { restart(H.round + 1); animate(0, 0); } }
+    if (H.st === 'down' && H.t > 1.5 && now - H.last > .6 && !rag.over && rag.p[0].y - deckY(rag.p[0].z) < .9 && rag.p[0].y - deckY(rag.p[0].z) > -.12) { const x = rag.p[0].x - deckX(rag.p[0].z); if (rag.p[0].z < 0 && rag.p[0].z > -LEN && gapAt(rag.p[0].z, .15)) rag.over = true; else if (rag.p[0].z < 0 && rag.p[0].z > -LEN && Math.abs(x) > CFG.deck * wide(rag.p[0].z) - .08) for (const q of rag.o) q.x -= Math.sign(x) * 14 * dt / 120; else startUp(); } // hangs over the edge: slides off
+    if (H.st === 'fall') { if (H.t > .7 && !/^Fell/.test($('mt').textContent)) msg(H.gap ? 'Fell through!' : 'Fell off!', `${H.killTxt} at ${Math.round(-H.z)} m`, 'intro'); if (H.t > 2) $('fade').style.opacity = clamp((H.t - 2) / .6, 0, 1); if (H.t > 3) { restart(H.round + 1); animate(0, 0); } }
   } else if (H.st === 'finish') {
     H.sp = Math.max(0, H.sp - dt * 7); H.z -= H.sp * dt; H.x *= Math.exp(-3 * dt); H.lean.multiplyScalar(Math.exp(-8 * dt)); H.leanV.set(0, 0, 0); H.yaw = lerp(H.yaw, Math.PI * ((riding() ? 3 * T.MathUtils.smoothstep(H.t, .5, 1.6) : T.MathUtils.smoothstep(H.t, .7, 1.4)) + 2 * T.MathUtils.smoothstep(H.t, 4.3, 5.4) - 2 * T.MathUtils.smoothstep(H.t, 7.3, 8.4)), 1 - Math.exp(-14 * dt)); H.flail = H.t > 1.3 ? .9 : 0; if (H.t > 1.5 && H.t < CFG.joy - .6 && H.y <= 0 && H.sp < .5 && now > (H.joyAt || 0)) { H.joyAt = now + (Math.random() < .3 ? rnd(.9, 1.3) : 0); if (Math.random() < .45) cry(5); H.y = .01; H.vy = 2.9 * Math.sqrt(grav); popConfetti(34); } // jumps for joy
     animate(dt, clamp(Math.hypot(H.sp, H.st === 'finish' ? 0 : ctl.x * CFG.walk * 1.3) / 3, 0, 1)); // turns round and cheers at the camera
@@ -632,5 +650,5 @@ for (const im of document.querySelectorAll('[data-icon]')) im.src = ICON[im.data
 if (autopilot) $('hint').className = 'off';
 restart(H.round); animate(0, 0); update(1 / 60); polish(); car.o.visible = true; render(); car.o.visible = false; // the first car must not wait for its shaders
  document.body.classList.add('ready');
-window.G = { CFG, live, tags, press, get shield() { return shieldLeft; }, gusts, crags, ctl, set auto(v) { autopilot = v; }, B, deckY, deckX, hooks, step: update, H, s, T, rag, fish, cam, car, mono, polish, cry, get audio() { return { ac, out }; }, startUp, sim: t => { for (let i = 0; i < t * 60; i++) update(1 / 60); }, draw: render, get queue() { return qn; }, get music() { return music; }, get volume() { return out?.gain.value; }, go: restart };
+window.G = { CFG, GAPS, gapAt, live, tags, press, get shield() { return shieldLeft; }, gusts, crags, ctl, set auto(v) { autopilot = v; }, B, deckY, deckX, hooks, step: update, H, s, T, rag, fish, cam, car, mono, polish, cry, get audio() { return { ac, out }; }, startUp, sim: t => { for (let i = 0; i < t * 60; i++) update(1 / 60); }, draw: render, get queue() { return qn; }, get music() { return music; }, get volume() { return out?.gain.value; }, go: restart };
 if (!TEST) { let p = performance.now(), slowN = 0, fr = 0; r.setAnimationLoop(t => { const d = (t - p) / 1000; p = t; for (let left = Math.min(d, .1); left > 0; left -= 1 / 60) update(Math.min(left, 1 / 60)); render(); if (d < .5 && ++fr > 30) { slowN += d > .026 ? 1 : -.5; slowN = Math.max(0, slowN); if (slowN > 90 && pr > 1) { pr = Math.max(1, pr * .85); slowN = 0; fr = 0; size(); } } }); }

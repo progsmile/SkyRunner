@@ -6,7 +6,7 @@ export const letter = user => [...(user || '?')][0].toUpperCase(), colour = user
 // a round picture of the viewer; without one (or when it does not load) the first letter of the name
 export function avatar(user, url) {
   const e = el('span', 'av', letter(user)); e.style.background = colour(user);
-  if (/^https:\/\//.test(url || '')) { const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer'; im.onload = () => e.replaceChildren(im); im.src = url; } return e;
+  if (/^(https:\/|\/avatar\?)/.test(url || '')) { const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer'; im.onload = () => e.replaceChildren(im); im.src = url; } return e;
 }
 // icon(key): picture of a gift; on: { gift(user, key, n), gust(), shield(user) }; store: true keeps the score of the day over a reload
 export function makeLive({ gifts, icon, likesPerGust, bigGift, store, on }) {

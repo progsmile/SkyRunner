@@ -17,7 +17,7 @@ export function makeTags(scene, cam, picOf) {
     ruler.font = FONT; let name = user; while ([...name].length > 1 && ruler.measureText(name).width > 480) name = [...name.replace(/…$/, '')].slice(0, -1).join('') + '…';
     const a = document.createElement('canvas'), b = document.createElement('canvas'); a.width = Math.ceil(H + 8 + ruler.measureText(name).width + 36); b.width = H; a.height = b.height = H;
     const tex = c => { const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.generateMipmaps = false; t.minFilter = T.LinearFilter; return t; }; draw(a, user, null, name); draw(b, user, null); q = { full: tex(a), face: tex(b), w: a.width / H }; cache.set(user, q);
-    const url = picOf(user); if (/^https:\/\//.test(url || '')) { const im = new Image(); im.crossOrigin = 'anonymous'; im.referrerPolicy = 'no-referrer'; im.onload = () => { draw(a, user, im, name); draw(b, user, im); q.full.needsUpdate = q.face.needsUpdate = true; }; im.src = url; } // a server that does not let games use its pictures: the letter stays
+    const url = picOf(user); if (/^(https:\/|\/avatar\?)/.test(url || '')) { const im = new Image(); im.crossOrigin = 'anonymous'; im.referrerPolicy = 'no-referrer'; im.onload = () => { draw(a, user, im, name); draw(b, user, im); q.full.needsUpdate = q.face.needsUpdate = true; }; im.src = url; } // a server that does not let games use its pictures: the letter stays
     if (cache.size > KEEP) for (const [u, old] of cache) { if (pool.some(p => p.user === u)) continue; old.full.dispose(); old.face.dispose(); cache.delete(u); break; }
     return q;
   }
