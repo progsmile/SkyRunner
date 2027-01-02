@@ -20,7 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Collect the game files
-        run: mkdir _site && cp -r index.html *.js *.glb lib _site/
+        run: mkdir _site && cp -r index.html *.js *.glb lib music _site/
+      - name: List the music files
+        working-directory: _site/music
+        run: find . -maxdepth 1 -type f -regextype posix-extended -iregex '.*\.(mp3|m4a|ogg|wav)' -printf '%f\n' | sort | jq -R . | jq -s . | tee tracks.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

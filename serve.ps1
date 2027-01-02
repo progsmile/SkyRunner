@@ -6,6 +6,10 @@ $types = @{
   '.html' = 'text/html; charset=utf-8'
   '.js'   = 'text/javascript; charset=utf-8'
   '.glb'  = 'model/gltf-binary'
+  '.mp3'  = 'audio/mpeg'
+  '.m4a'  = 'audio/mp4'
+  '.ogg'  = 'audio/ogg'
+  '.wav'  = 'audio/wav'
 }
 $root = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') + '\'
 
@@ -35,12 +39,26 @@ try {
     $context = $task.Result
     $response = $context.Response
     try {
-      $name = [Uri]::UnescapeDataString($context.Request.Url.AbsolutePath).TrimStart('/')
+      $name = [Uri]::UnescapeDataString($context.Request.RawUrl.Split('?')[0]).TrimStart('/')
       if (-not $name) { $name = 'index.html' }
       $file = [IO.Path]::GetFullPath((Join-Path $root $name))
       $type = $types[[IO.Path]::GetExtension($file)]
       # Serve only the game's own file types, and only from this folder.
-      if ($type -and $file.StartsWith($root, 'OrdinalIgnoreCase') -and [IO.File]::Exists($file)) {
+      if ($name -eq 'music/tracks.json') {
+        # The list of music files, made fresh on every request.
+        $folder = Join-Path $root 'music'
+        $tracks = @()
+        if (Test-Path -LiteralPath $folder) {
+          $tracks = @(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Extension -in '.mp3', '.m4a', '.ogg', '.wav' } | ForEach-Object { [string]$_.Name })
+        }
+        $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $tracks -Compress))
+        $response.ContentType = 'application/json; charset=utf-8'
+        $response.Headers.Add('Cache-Control', 'no-cache')
+        $response.ContentLength64 = $bytes.Length
+        if ($context.Request.HttpMethod -ne 'HEAD') {
+          $response.OutputStream.Write($bytes, 0, $bytes.Length)
+        }
+      } elseif ($type -and $file.StartsWith($root, 'OrdinalIgnoreCase') -and [IO.File]::Exists($file)) {
         $bytes = [IO.File]::ReadAllBytes($file)
         $response.ContentType = $type
         $response.Headers.Add('Cache-Control', 'no-cache')
